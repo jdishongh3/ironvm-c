@@ -33,21 +33,21 @@ Most dynamic taint engines are trivially defeated by either **pointer-lookup lau
 
 ```text
   Untrusted IronISA Assembly (.iasm)
-        │  src/asm.c (Two-Pass Label & Operand Assembler -> Fixed-Width 64-Bit RISC Words)
+        │  src/asm.c (Two-Pass Assembler -> Fixed-Width 64-Bit RISC Words)
         ▼
   Static Bytecode Verifier (src/verify.c — 44 ns)
-        │  Validates opcodes, flags=0, register bounds (<16), jump/call targets & hostcall IDs
+        │  Checks opcodes, flags=0, regs (<16), jump targets & hostcall IDs
         ▼
-  ┌────────────────────────────────────────────────────────────────────────────┐
-  │  IronVM Deterministic CPU  (src/vm.c — 130 MIPS, Zero Host Pointers)       │
-  │                                                                            │
-  │  • 16 Tagged Registers:  regs[0..15] + reg_taint[0..15] + pc_taint         │
-  │  • 64 KiB SFI Linear RAM: mem[65536] + parallel shadow taint_mem[65536]    │
-  │  • Isolated Shadow Return Stack (depth 64 — unreachable from guest RAM)    │
-  │  • Deterministic Fuel Counter (gas_used <= gas_limit -> TRAP_OUT_OF_GAS)   │
-  │  • Atomic Snapshot / Restore (4.64 us transactional rollback on any trap)    │
-  └──────────────────────────────────┬─────────────────────────────────────────┘
-                                     ▼
+  ┌─────────────────────────────────────────────────────────────────────────┐
+  │  IronVM Deterministic CPU (src/vm.c — 130 MIPS, Zero Host Pointers)     │
+  │                                                                         │
+  │  • 16 Tagged Registers:  regs[0..15] + reg_taint[0..15] + pc_taint      │
+  │  • 64 KiB SFI Linear RAM: mem[65536] + shadow taint_mem[65536]          │
+  │  • Isolated Shadow Return Stack (depth 64 — outside guest RAM)          │
+  │  • Deterministic Fuel Counter (gas_used <= gas_limit -> TRAP_OUT_OF_GAS)│
+  │  • Atomic Snapshot / Restore (4.64 us transactional rollback on trap)   │
+  └───────────────────────────────────┬─────────────────────────────────────┘
+                                      ▼
           Capability & Taint Hostcall Gate (EGRESS / LOG / FS_WRITE / AIRLOCK)
 ```
 
