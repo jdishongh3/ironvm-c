@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build hardened C11 binary (${{ matrix.compiler }})
+        run: make clean && make CC=${{ matrix.compiler }} ironvm
+      - name: Run unit test suite (${{ matrix.compiler }})
+        run: make CC=${{ matrix.compiler }} test
+      - name: Run AddressSanitizer + UndefinedBehaviorSanitizer suite (${{ matrix.compiler }})
+        run: make CC=${{ matrix.compiler }} sanitize
+      - name: Run 10-attack adversarial chaos suite & throughput benchmark
+        run: |
+          ./ironvm chaos --report /tmp/ci-ironvm-report.html
+          ./ironvm bench

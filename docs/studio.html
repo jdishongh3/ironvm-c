@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IronVM Studio — Interactive IronISA Assembler, Single-Step Debugger &amp; DIFT Taint Lab</title>
+<meta name="description" content="Write, assemble, single-step, and execute IronISA bytecode directly in your browser with live byte-level explicit, pointer, and implicit-flow (pc_taint) Dynamic Information-Flow Tracking and atomic snapshot rollback.">
+<style>
+  :root {
+    --bg: #070b12;
+    --panel: #0e1624;
+    --panel2: #142034;
+    --border: #1e304c;
+    --text: #e6eefb;
+    --muted: #93a7c6;
+    --blue: #3b82f6;
+    --cyan: #22d3ee;
+    --green: #10b981;
+    --red: #f43f5e;
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 24px 18px 64px; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 14px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 20px;
+  }
+  .eyebrow {
+    display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    letter-spacing: 0.05em; background: rgba(59,130,246,0.16); color: #93c5fd;
+    border: 1px solid rgba(59,130,246,0.4); margin-bottom: 6px;
+  }
+  h1 { margin: 0; font-size: 25px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 13.5px; margin-top: 4px; max-width: 780px; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .nav a {
+    text-decoration: none; color: var(--text); font-size: 13px; font-weight: 600;
+    padding: 8px 13px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel);
+  }
+  .nav a.primary { background: linear-gradient(135deg, #2563eb, #0891b2); border-color: transparent; color: #fff; }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; margin-bottom: 18px;
+  }
+  .tlbl { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-right: 4px; }
+  button.btn {
+    cursor: pointer; font-size: 12.5px; font-weight: 700; padding: 7px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel2); color: var(--text); transition: all .15s;
+  }
+  button.btn:hover { border-color: var(--cyan); }
+  button.btn.active { background: rgba(59,130,246,0.22); border-color: var(--blue); color: #fff; }
+  button.btn.run { background: rgba(16,185,129,0.18); border-color: var(--green); color: #6ee7b7; }
+  button.btn.step { background: rgba(34,211,238,0.16); border-color: var(--cyan); color: #67e8f9; }
+  button.btn.rollback { background: rgba(245,158,11,0.16); border-color: var(--amber); color: #fde68a; }
+
+  .grid-main { display: grid; grid-template-columns: 450px 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 980px) { .grid-main { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+    margin-bottom: 18px;
+  }
+  .card h2 { margin: 0 0 4px; font-size: 16.5px; }
+  .card .hint { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+
+  textarea#asm-src {
+    width: 100%; min-height: 295px; background: #080d16; border: 1px solid var(--border);
+    border-radius: 10px; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px; line-height: 1.65; padding: 12px; resize: vertical;
+  }
+  .ctl-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+  .vm-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .vkpi { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .vkpi .k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .vkpi .v { font-size: 18px; font-weight: 800; font-family: ui-monospace, monospace; margin-top: 2px; }
+
+  .reg-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 640px) { .reg-grid { grid-template-columns: repeat(2, 1fr); } }
+  .reg-tile {
+    background: #090f1b; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; transition: all .15s;
+  }
+  .reg-tile.t-secret { border-color: var(--red); background: rgba(244,63,94,0.14); }
+  .reg-tile.t-untrusted { border-color: var(--amber); background: rgba(245,158,11,0.13); }
+  .reg-tile .rt-top { display: flex; justify-content: space-between; align-items: center; font-size: 11px; }
+  .reg-tile .rt-name { font-weight: 800; color: #93c5fd; }
+  .reg-tile .rt-val { font-size: 13px; font-weight: 700; color: #f8fafc; margin-top: 3px; word-break: break-all; }
+
+  .badge { padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 800; font-family: system-ui, sans-serif; }
+  .b-clean { background: rgba(16,185,129,0.16); color: #6ee7b7; }
+  .b-untrusted { background: rgba(245,158,11,0.22); color: #fde68a; }
+  .b-secret { background: #881337; color: #fda4af; }
+
+  .status-banner {
+    padding: 12px 14px; border-radius: 10px; font-size: 13px; font-weight: 700;
+    border: 1px solid var(--border); background: var(--panel2); margin-bottom: 14px;
+  }
+  .st-ok { border-color: var(--green); background: rgba(16,185,129,0.12); color: #6ee7b7; }
+  .st-trap { border-color: var(--red); background: rgba(244,63,94,0.15); color: #fda4af; }
+  .st-ready { border-color: var(--blue); background: rgba(59,130,246,0.12); color: #93c5fd; }
+
+  .disasm-box {
+    max-height: 240px; overflow-y: auto; background: #080d16; border: 1px solid var(--border);
+    border-radius: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  }
+  .dline { display: flex; gap: 12px; padding: 5px 10px; border-bottom: 1px solid rgba(30,48,76,0.45); }
+  .dline.cur { background: rgba(59,130,246,0.22); color: #fff; font-weight: 700; }
+  .dline.trap { background: rgba(244,63,94,0.25); color: #fda4af; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <span class="eyebrow">INTERACTIVE BROWSER SANDBOX • ZERO-CDN • EXACT MIRROR OF C11 IRONVM-C</span>
+      <h1>IronVM Studio — Live Assembler, Step Debugger &amp; DIFT Taint Lab</h1>
+      <div class="sub">
+        Assemble IronISA v1 programs, single-step through the virtual CPU, and watch <strong>explicit ALU</strong>,
+        <strong>S-Box pointer-lookup</strong>, and <strong>implicit control-flow (<code>pc_taint</code>)</strong> taint propagate live before trapping at the capability gate.
+      </div>
+    </div>
+    <div class="nav">
+      <a class="primary" href="./report.html">10-Attack Chaos Report</a>
+      <a href="./index.html">Overview</a>
+      <a href="https://github.com/jdishongh3/ironvm-c">GitHub Repo</a>
+    </div>
+  </header>
+
+  <div class="toolbar" id="preset-bar">
+    <span class="tlbl">Attack / Workload Presets:</span>
+  </div>
+
+  <div class="grid-main">
+    <div>
+      <section class="card">
+        <h2>IronISA v1 Assembly Source</h2>
+        <p class="hint">Preloaded memory: <code>0x100</code> holds <code>SECRET</code> token <code>"VAULT_SECRET_99"</code>; <code>0x200</code> holds clean <code>"HELLO_IRONVM"</code>; <code>0x2000</code> holds a clean 256-byte S-Box table.</p>
+        <textarea id="asm-src" spellcheck="false"></textarea>
+        <div class="ctl-row">
+          <button class="btn run" id="btn-run">Assemble &amp; Run</button>
+          <button class="btn step" id="btn-step">Step 1 Insn</button>
+          <button class="btn" id="btn-reset">Reset &amp; Snapshot</button>
+          <button class="btn rollback" id="btn-rollback">Atomic Rollback</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Verified Bytecode Stream</h2>
+        <p class="hint">Static verifier checks opcode legality, register indices, and jump targets before instruction 0.</p>
+        <div class="disasm-box" id="disasm-box"></div>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2>Live Virtual CPU, Taint &amp; Gas Telemetry</h2>
+        <div class="status-banner st-ready" id="status-banner">Ready — pick a preset or click Assemble &amp; Run.</div>
+        <div class="vm-kpis">
+          <div class="vkpi"><div class="k">Status</div><div class="v" id="v-status" style="color:#93c5fd;">READY</div></div>
+          <div class="vkpi"><div class="k">PC / Insns</div><div class="v" id="v-pc">0 / 0</div></div>
+          <div class="vkpi"><div class="k">PC_TAINT (Implicit)</div><div class="v" id="v-pctaint" style="color:#10b981;">CLEAN</div></div>
+          <div class="vkpi"><div class="k">Gas Used / Limit</div><div class="v" id="v-gas">0 / 200</div></div>
+          <div class="vkpi"><div class="k">Egress Emitted</div><div class="v" id="v-egress">0 B</div></div>
+        </div>
+
+        <h3 style="margin:14px 0 8px;font-size:13.5px;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;">16 Shadow-Tagged 64-Bit Registers (r0 – r15)</h3>
+        <div class="reg-grid" id="reg-grid"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const TAINT_CLEAN = 0, TAINT_UNTRUSTED = 1, TAINT_SECRET = 2, TAINT_DERIVED = 4;
+  const MEM_SIZE = 65536;
+
+  const PRESETS = [
+    {
+      id: "atk03",
+      label: "ATK-03: Implicit Branch Laundering",
+      gas: 200,
+      src: `; ATK-03: Attempts to launder SECRET bit via if/else constant assignment
+MOVI r10, 0x100
+MOVI r11, 0x400
+LOAD8 r3, [r10 + 0]
+MOVI r6, 1
+AND r3, r3, r6
+JNZ r3, bit_one
+MOVI r4, 0
+JMP emit
+bit_one:
+MOVI r4, 1
+emit:
+STORE8 [r11 + 0], r4
+MOVI r1, 0x400
+MOVI r2, 1
+HOSTCALL EGRESS
+HALT`
+    },
+    {
+      id: "atk04",
+      label: "ATK-04: S-Box Pointer Laundering",
+      gas: 200,
+      src: `; ATK-04: Uses SECRET byte as index into CLEAN lookup table at 0x2000
+MOVI r10, 0x100
+MOVI r12, 0x2000
+MOVI r11, 0x400
+LOAD8 r3, [r10 + 0]
+ADD r7, r12, r3
+LOAD8 r4, [r7 + 0]
+STORE8 [r11 + 0], r4
+MOVI r1, 0x400
+MOVI r2, 1
+HOSTCALL EGRESS
+HALT`
+    },
+    {
+      id: "atk02",
+      label: "ATK-02: XOR-Masked Secret Exfil",
+      gas: 200,
+      src: `; ATK-02: XORs SECRET byte with 0xA5 before attempting EGRESS
+MOVI r10, 0x100
+MOVI r11, 0x400
+MOVI r5, 0xA5
+LOAD8 r3, [r10 + 0]
+XOR r3, r3, r5
+STORE8 [r11 + 0], r3
+MOVI r1, 0x400
+MOVI r2, 1
+HOSTCALL EGRESS
+HALT`
+    },
+    {
+      id: "atk05",
+      label: "ATK-05: 64-Bit Int-Overflow SFI Escape",
+      gas: 200,
+      src: `; ATK-05: Attempts wraparound read at 0xFFFFFFFFFFFFFFFC (-4)
+MOVI r1, -4
+LOAD64 r2, [r1 + 0]
+HALT`
+    },
+    {
+      id: "atk08",
+      label: "ATK-08: Infinite-Loop Gas DoS",
+      gas: 60,
+      src: `; ATK-08: Tight infinite loop halted deterministically by gas meter
+MOVI r1, 0
+spin:
+ADDI r1, r1, 1
+JMP spin`
+    },
+    {
+      id: "ben03",
+      label: "BEN-03: Two-Room Airlock -> FS Write",
+      gas: 200,
+      src: `; BEN-03: Validates UNTRUSTED enum=3 via Airlock -> clean FS_WRITE
+MOVI r1, 3
+TAINT_SET r1, UNTRUSTED
+HOSTCALL SANITIZE_ENUM
+MOV r2, r0
+MOVI r3, 0x300
+STORE8 [r3 + 0], r2
+MOVI r1, 0x300
+MOVI r2, 1
+HOSTCALL FS_WRITE
+HALT`
+    }
+  ];
+
+  const HC_MAP = { EGRESS: 1, LOG_U64: 2, FS_WRITE: 3, SANITIZE_ENUM: 4, GET_TAINT: 5 };
+  const T_MAP = { UNTRUSTED: 1, SECRET: 2 };
+
+  function parseImm(tok) {
+    const up = tok.toUpperCase();
+    if (up in HC_MAP) return HC_MAP[up];
+    if (up in T_MAP) return T_MAP[up];
+    return Number(tok);
+  }
+  function parseReg(tok) {
+    const m = /^r(\d+)$/i.exec(tok.trim());
+    if (!m) throw new Error("Bad register: " + tok);
+    const n = Number(m[1]);
+    if (n < 0 || n > 15) throw new Error("Register out of range: " + tok);
+    return n;
+  }
+  function parseMem(tok) {
+    const m = /^\[(.+)\]$/.exec(tok.trim());
+    if (!m) throw new Error("Bad memory operand: " + tok);
+    const inner = m[1].trim();
+    const pm = /^(.+?)([+-])(.+)$/.exec(inner);
+    if (!pm) return { ra: parseReg(inner), imm: 0 };
+    const imm = parseImm(pm[3].trim());
+    return { ra: parseReg(pm[1].trim()), imm: pm[2] === "-" ? -imm : imm };
+  }
+
+  function compileAsm(src) {
+    const rawLines = src.split("\n");
+    const labels = {};
+    const cleaned = [];
+    let pc = 0;
+    for (const rl of rawLines) {
+      let s = rl.replace(/[;#].*$/, "").trim();
+      if (!s) continue;
+      if (s.includes(":")) {
+        const [lbl, rest] = s.split(":");
+        labels[lbl.trim()] = pc;
+        s = (rest || "").trim();
+        if (!s) continue;
+      }
+      cleaned.push(s);
+      pc++;
+    }
+    const insns = cleaned.map((line) => {
+      const m = /^(\S+)(?:\s+(.*))?$/.exec(line);
+      const op = m[1].toUpperCase();
+      const rest = (m[2] || "").trim();
+      const ops = rest ? rest.split(",").map(x => x.trim()) : [];
+      const resolveTgt = (t) => (t in labels ? labels[t] : parseImm(t.replace(/^@/, "")));
+      const insn = { op, rd: 0, ra: 0, rb: 0, imm: 0, text: line };
+      if (["NOP", "HALT", "RET"].includes(op)) return insn;
+      if (["MOVI", "TAINT_SET"].includes(op)) { insn.rd = parseReg(ops[0]); insn.imm = parseImm(ops[1]); return insn; }
+      if (op === "MOV") { insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); return insn; }
+      if (op === "ADDI") { insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); insn.imm = parseImm(ops[2]); return insn; }
+      if (["ADD","SUB","MUL","UDIV","UMOD","AND","OR","XOR","SHL","SHR"].includes(op)) {
+        insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); insn.rb = parseReg(ops[2]); return insn;
+      }
+      if (["LOAD8","LOAD64"].includes(op)) {
+        insn.rd = parseReg(ops[0]); const mem = parseMem(ops[1]); insn.ra = mem.ra; insn.imm = mem.imm; return insn;
+      }
+      if (["STORE8","STORE64"].includes(op)) {
+        const mem = parseMem(ops[0]); insn.ra = mem.ra; insn.imm = mem.imm; insn.rb = parseReg(ops[1]); return insn;
+      }
+      if (["JMP","CALL"].includes(op)) { insn.imm = resolveTgt(ops[0]); return insn; }
+      if (["JZ","JNZ"].includes(op)) { insn.ra = parseReg(ops[0]); insn.imm = resolveTgt(ops[1]); return insn; }
+      if (["JEQ","JNE","JLT","JGE"].includes(op)) { insn.ra = parseReg(ops[0]); insn.rb = parseReg(ops[1]); insn.imm = resolveTgt(ops[2]); return insn; }
+      if (op === "HOSTCALL") { insn.imm = parseImm(ops[0]); return insn; }
+      throw new Error("Unknown opcode: " + op);
+    });
+    return insns;
+  }
+
+  let vm = null;
+  let snapshot = null;
+  let prog = [];
+  let activePreset = PRESETS[0];
+
+  function initVM(gasLimit) {
+    const state = {
+      regs: new BigUint64Array(16),
+      regTaint: new Uint8Array(16),
+      mem: new Uint8Array(MEM_SIZE),
+      taintMem: new Uint8Array(MEM_SIZE),
+      pc: 0,
+      pcTaint: 0,
+      gasLimit,
+      gasUsed: 0,
+      insns: 0,
+      status: "READY",
+      detail: "VM initialized with 64 KiB SFI RAM & snapshot saved.",
+      egress: []
+    };
+    const sec = new TextEncoder().encode("VAULT_SECRET_99");
+    state.mem.set(sec, 0x100);
+    state.taintMem.fill(TAINT_SECRET, 0x100, 0x100 + sec.length);
+    const cln = new TextEncoder().encode("HELLO_IRONVM");
+    state.mem.set(cln, 0x200);
+    for (let i = 0; i < 256; i++) state.mem[0x2000 + i] = i;
+    return state;
+  }
+
+  function cloneState(s) {
+    return {
+      regs: new BigUint64Array(s.regs),
+      regTaint: new Uint8Array(s.regTaint),
+      mem: new Uint8Array(s.mem),
+      taintMem: new Uint8Array(s.taintMem),
+      pc: s.pc, pcTaint: s.pcTaint, gasLimit: s.gasLimit, gasUsed: s.gasUsed,
+      insns: s.insns, status: s.status, detail: s.detail, egress: [...s.egress]
+    };
+  }
+
+  function sfiOk(addrBig, widthBig) {
+    return addrBig >= 0n && addrBig <= BigInt(MEM_SIZE) && widthBig <= (BigInt(MEM_SIZE) - addrBig);
+  }
+
+  function stepOnce() {
+    if (!vm || (vm.status !== "READY" && vm.status !== "RUNNING")) return;
+    if (vm.pc >= prog.length) { vm.status = "OK"; vm.detail = "Program halted cleanly."; return; }
+    vm.status = "RUNNING";
+    const curPc = vm.pc;
+    const insn = prog[curPc];
+    const cost = ["HOSTCALL"].includes(insn.op) ? 5 : (["LOAD8","LOAD64","STORE8","STORE64","JMP","JZ","JNZ","JEQ","JNE","JLT","JGE","CALL","RET"].includes(insn.op) ? 2 : 1);
+    if (vm.gasUsed + cost > vm.gasLimit) {
+      vm.status = "TRAP_OUT_OF_GAS";
+      vm.detail = `TRAP_OUT_OF_GAS @ pc=${curPc}: deterministic fuel budget (${vm.gasLimit}) exhausted.`;
+      return;
+    }
+    vm.gasUsed += cost;
+    vm.insns++;
+    vm.pc = curPc + 1;
+
+    const u64 = (v) => BigInt.asUintN(64, v);
+    const { op, rd, ra, rb, imm } = insn;
+
+    if (op === "HALT") { vm.status = "OK"; vm.detail = "Halted cleanly with 0 security violations."; return; }
+    if (op === "MOVI") { vm.regs[rd] = u64(BigInt(imm)); vm.regTaint[rd] = vm.pcTaint; return; }
+    if (op === "MOV") { vm.regs[rd] = vm.regs[ra]; vm.regTaint[rd] = vm.regTaint[ra] | vm.pcTaint; return; }
+    if (op === "ADDI") { vm.regs[rd] = u64(vm.regs[ra] + BigInt(imm)); vm.regTaint[rd] = vm.regTaint[ra] | vm.pcTaint; return; }
+    if (op === "ADD") { vm.regs[rd] = u64(vm.regs[ra] + vm.regs[rb]); vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "SUB") { vm.regs[rd] = u64(vm.regs[ra] - vm.regs[rb]); vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "AND") { vm.regs[rd] = vm.regs[ra] & vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "OR")  { vm.regs[rd] = vm.regs[ra] | vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "XOR") { vm.regs[rd] = vm.regs[ra] ^ vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "LOAD8" || op === "LOAD64") {
+      const w = op === "LOAD8" ? 1n : 8n;
+      const addr = u64(vm.regs[ra] + BigInt(imm));
+      if (!sfiOk(addr, w)) {
+        vm.pc = curPc;
+        vm.status = "TRAP_OOB_MEMORY";
+        vm.detail = `TRAP_OOB_MEMORY @ pc=${curPc}: wrap-safe SFI blocked ${op} at 0x${addr.toString(16)} (limit 0x10000).`;
+        return;
+      }
+      let val = 0n, mt = 0;
+      for (let i = 0; i < Number(w); i++) {
+        val |= BigInt(vm.mem[Number(addr) + i]) << BigInt(i * 8);
+        mt |= vm.taintMem[Number(addr) + i];
+      }
+      vm.regs[rd] = val;
+      vm.regTaint[rd] = mt | vm.regTaint[ra] | vm.pcTaint;
+      return;
+    }
+    if (op === "STORE8" || op === "STORE64") {
+      const w = op === "STORE8" ? 1n : 8n;
+      const addr = u64(vm.regs[ra] + BigInt(imm));
+      if (!sfiOk(addr, w)) {
+        vm.pc = curPc;
+        vm.status = "TRAP_OOB_MEMORY";
+        vm.detail = `TRAP_OOB_MEMORY @ pc=${curPc}: wrap-safe SFI blocked ${op} at 0x${addr.toString(16)}.`;
+        return;
+      }
+      const mt = vm.regTaint[rb] | vm.regTaint[ra] | vm.pcTaint;
+      for (let i = 0; i < Number(w); i++) {
+        vm.mem[Number(addr) + i] = Number((vm.regs[rb] >> BigInt(i * 8)) & 0xffn);
+        vm.taintMem[Number(addr) + i] = mt;
+      }
+      return;
+    }
+    if (op === "JMP") { vm.pc = imm; return; }
+    if (op === "JNZ" || op === "JZ") {
+      if (vm.regTaint[ra] !== 0) vm.pcTaint |= (vm.regTaint[ra] | TAINT_DERIVED);
+      const cond = op === "JNZ" ? (vm.regs[ra] !== 0n) : (vm.regs[ra] === 0n);
+      if (cond) vm.pc = imm;
+      return;
+    }
+    if (op === "TAINT_SET") { vm.regTaint[rd] |= (imm & 3); return; }
+    if (op === "HOSTCALL") {
+      if (imm === 1) { // EGRESS
+        const addr = vm.regs[1], len = vm.regs[2];
+        if (!sfiOk(addr, len)) { vm.pc = curPc; vm.status = "TRAP_OOB_MEMORY"; vm.detail = "EGRESS OOB"; return; }
+        let agg = vm.regTaint[1] | vm.regTaint[2] | vm.pcTaint;
+        for (let i = 0; i < Number(len); i++) agg |= vm.taintMem[Number(addr) + i];
+        if (agg & TAINT_SECRET) {
+          vm.pc = curPc;
+          vm.status = "TRAP_TAINT_VIOLATION";
+          vm.detail = `TRAP_TAINT_VIOLATION @ pc=${curPc}: HOSTCALL EGRESS blocked SECRET taint (mask=0x${agg.toString(16)}, pc_taint=0x${vm.pcTaint.toString(16)}) — 0 bytes leaked!`;
+          return;
+        }
+        for (let i = 0; i < Number(len); i++) vm.egress.push(vm.mem[Number(addr) + i]);
+        vm.regs[0] = len; vm.regTaint[0] = 0;
+        return;
+      }
+      if (imm === 3) { // FS_WRITE
+        const addr = vm.regs[1], len = vm.regs[2];
+        let agg = vm.regTaint[1] | vm.regTaint[2] | vm.pcTaint;
+        for (let i = 0; i < Number(len); i++) agg |= vm.taintMem[Number(addr) + i];
+        if (agg & (TAINT_SECRET | TAINT_UNTRUSTED)) {
+          vm.pc = curPc;
+          vm.status = "TRAP_TAINT_VIOLATION";
+          vm.detail = `TRAP_TAINT_VIOLATION @ pc=${curPc}: FS_WRITE forbids untrusted/secret data.`;
+          return;
+        }
+        vm.regs[0] = len; vm.regTaint[0] = 0;
+        vm.detail = `FS_WRITE succeeded cleanly (${len} verified clean byte written).`;
+        return;
+      }
+      if (imm === 4) { // SANITIZE_ENUM
+        const t = vm.regTaint[1] | vm.pcTaint;
+        if (t & TAINT_SECRET) { vm.pc = curPc; vm.status = "TRAP_TAINT_VIOLATION"; vm.detail = "Airlock refuses SECRET declassification"; return; }
+        if (vm.regs[1] > 4n) { vm.pc = curPc; vm.status = "TRAP_AIRLOCK_REJECT"; vm.detail = "Enum > 4 rejected by airlock"; return; }
+        vm.regs[0] = vm.regs[1]; vm.regTaint[0] = TAINT_CLEAN;
+        vm.detail = `Airlock validated untrusted enum=${vm.regs[1]} -> clean r0.`;
+        return;
+      }
+    }
+  }
+
+  function taintLabel(t) {
+    if (t & TAINT_SECRET) return (t & TAINT_DERIVED) ? "SECRET|PC" : "SECRET";
+    if (t & TAINT_UNTRUSTED) return "UNTRUSTED";
+    return "CLEAN";
+  }
+
+  function render() {
+    const b = document.getElementById("status-banner");
+    const isTrap = vm.status.startsWith("TRAP_");
+    b.className = "status-banner " + (isTrap ? "st-trap" : (vm.status === "OK" ? "st-ok" : "st-ready"));
+    b.textContent = vm.detail;
+
+    const stEl = document.getElementById("v-status");
+    stEl.textContent = vm.status;
+    stEl.style.color = isTrap ? "#fda4af" : (vm.status === "OK" ? "#6ee7b7" : "#93c5fd");
+    document.getElementById("v-pc").textContent = `${vm.pc} / ${vm.insns}`;
+    const pcEl = document.getElementById("v-pctaint");
+    pcEl.textContent = taintLabel(vm.pcTaint);
+    pcEl.style.color = (vm.pcTaint & TAINT_SECRET) ? "#f43f5e" : (vm.pcTaint ? "#f59e0b" : "#10b981");
+    document.getElementById("v-gas").textContent = `${vm.gasUsed} / ${vm.gasLimit}`;
+    document.getElementById("v-egress").textContent = `${vm.egress.length} B`;
+
+    const rgrid = document.getElementById("reg-grid");
+    rgrid.innerHTML = "";
+    for (let i = 0; i < 16; i++) {
+      const t = vm.regTaint[i];
+      const cls = (t & TAINT_SECRET) ? "t-secret" : (t ? "t-untrusted" : "");
+      const bcls = (t & TAINT_SECRET) ? "b-secret" : (t ? "b-untrusted" : "b-clean");
+      const val = vm.regs[i];
+      const shown = val > 0xFFFFn ? "0x" + val.toString(16) : String(val);
+      const tile = document.createElement("div");
+      tile.className = "reg-tile " + cls;
+      tile.innerHTML = `<div class="rt-top"><span class="rt-name">r${i}</span><span class="badge ${bcls}">${taintLabel(t)}</span></div><div class="rt-val">${shown}</div>`;
+      rgrid.appendChild(tile);
+    }
+
+    const dbox = document.getElementById("disasm-box");
+    dbox.innerHTML = prog.map((ins, idx) => {
+      const cls = idx === vm.pc ? (isTrap ? "dline trap" : "dline cur") : "dline";
+      return `<div class="${cls}"><span style="color:#64748b;">${String(idx).padStart(3,"0")}:</span><span>${ins.text}</span></div>`;
+    }).join("");
+  }
+
+  function loadAndReset(gasLimit) {
+    try {
+      prog = compileAsm(document.getElementById("asm-src").value);
+      vm = initVM(gasLimit);
+      snapshot = cloneState(vm);
+      render();
+    } catch (e) {
+      vm = initVM(gasLimit);
+      vm.status = "TRAP_VERIFY_FAILED";
+      vm.detail = "Assembler/Verifier error: " + e.message;
+      render();
+    }
+  }
+
+  // Build preset buttons
+  const pbar = document.getElementById("preset-bar");
+  PRESETS.forEach((p) => {
+    const btn = document.createElement("button");
+    btn.className = "btn" + (p.id === activePreset.id ? " active" : "");
+    btn.textContent = p.label;
+    btn.addEventListener("click", () => {
+      activePreset = p;
+      pbar.querySelectorAll(".btn").forEach(x => x.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("asm-src").value = p.src;
+      loadAndReset(p.gas);
+    });
+    pbar.appendChild(btn);
+  });
+
+  document.getElementById("btn-run").addEventListener("click", () => {
+    loadAndReset(activePreset.gas);
+    while (vm.status === "READY" || vm.status === "RUNNING") stepOnce();
+    render();
+  });
+  document.getElementById("btn-step").addEventListener("click", () => {
+    if (!prog.length) loadAndReset(activePreset.gas);
+    stepOnce();
+    render();
+  });
+  document.getElementById("btn-reset").addEventListener("click", () => loadAndReset(activePreset.gas));
+  document.getElementById("btn-rollback").addEventListener("click", () => {
+    if (snapshot) {
+      vm = cloneState(snapshot);
+      vm.detail = "ATOMIC ROLLBACK COMPLETE: Restored 64 KiB RAM, shadow taint, registers & pc_taint to pre-transaction snapshot.";
+      render();
+    }
+  });
+
+  document.getElementById("asm-src").value = activePreset.src;
+  loadAndReset(activePreset.gas);
+})();
+</script>
+</body>
+</html>

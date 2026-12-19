@@ -1,0 +1,7 @@
+build/
+ironvm
+ironvm_asan
+test_ironvm
+test_ironvm_asan
+*.o
+*.tmp

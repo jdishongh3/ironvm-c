@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ironvm-c — 100% Pure C11 DIFT, SFI &amp; Gas-Metered Sandbox Virtual Machine</title>
+<meta name="description" content="55 KB zero-dependency pure C11 in-process bytecode sandbox VM executing at 130 MIPS with byte-level explicit, pointer, and implicit (pc_taint) Dynamic Information-Flow Tracking, wrap-safe SFI, 4.64 us atomic snapshot rollback, and ASan/UBSan verification by Jacob William Dishongh (@jdishongh3).">
+<link rel="canonical" href="https://jdishongh3.github.io/ironvm-c/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "ironvm-c",
+  "description": "100% pure C11 zero-dependency in-process bytecode sandbox virtual machine with byte-level explicit, pointer, and implicit (pc_taint) Dynamic Information-Flow Tracking (DIFT), wrap-safe Software Fault Isolation (SFI), deterministic gas metering, and atomic snapshot rollback.",
+  "url": "https://jdishongh3.github.io/ironvm-c/",
+  "codeRepository": "https://github.com/jdishongh3/ironvm-c",
+  "programmingLanguage": "C",
+  "license": "https://opensource.org/licenses/MIT",
+  "author": {
+    "@type": "Person",
+    "name": "Jacob William Dishongh",
+    "url": "https://github.com/jdishongh3",
+    "sameAs": [
+      "https://github.com/jdishongh3",
+      "https://jdishongh3.github.io/trajectory-gap/"
+    ]
+  }
+}
+</script>
+<style>
+  :root {
+    --bg: #070b12;
+    --card: #0e1624;
+    --card2: #131f33;
+    --border: #1e304c;
+    --text: #e6eefb;
+    --muted: #93a7c6;
+    --blue: #3b82f6;
+    --cyan: #22d3ee;
+    --green: #10b981;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 20% 0%, #0d1f3c 0%, var(--bg) 50%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 48px 20px 72px; }
+  .eyebrow {
+    display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    letter-spacing: 0.05em; background: rgba(59,130,246,0.16); color: #93c5fd;
+    border: 1px solid rgba(59,130,246,0.4); margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: clamp(30px, 4.5vw, 46px); line-height: 1.12; letter-spacing: -0.025em; }
+  .lead { font-size: 17px; color: var(--muted); max-width: 810px; margin: 16px 0 28px; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 40px; }
+  .cta {
+    text-decoration: none; font-weight: 700; font-size: 14.5px; padding: 12px 20px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--card); color: var(--text); transition: transform .15s;
+  }
+  .cta:hover { transform: translateY(-1px); border-color: var(--cyan); }
+  .cta.primary { background: linear-gradient(135deg, #2563eb, #0891b2); border-color: transparent; color: #fff; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px; margin-bottom: 40px;
+  }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .stat .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .stat .v { font-size: 28px; font-weight: 800; margin-top: 4px; }
+  .stat .m { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; margin-bottom: 36px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+  .card h2 { margin: 0 0 8px; font-size: 18px; }
+  .card p { margin: 0; font-size: 14px; color: var(--muted); }
+  pre.code {
+    background: #090f1b; border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: #cbd5e1;
+    overflow-x: auto; white-space: pre; line-height: 1.7; margin: 0;
+  }
+  .stack-table {
+    width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13.5px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  }
+  .stack-table th, .stack-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); text-align: left; }
+  .stack-table th { background: var(--card2); color: var(--muted); font-size: 12px; text-transform: uppercase; }
+  .stack-table a { color: var(--cyan); text-decoration: none; font-weight: 600; }
+  footer { margin-top: 48px; text-align: center; font-size: 13px; color: var(--muted); }
+  footer a { color: var(--cyan); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="eyebrow">100% PURE C11 • ZERO DEPENDENCIES • GCC &amp; CLANG ASAN/UBSAN CLEAN</span>
+  <h1>ironvm-c: Byte-Level DIFT &amp; SFI In-Process Sandbox VM</h1>
+  <p class="lead">
+    A <strong>55 KB</strong> pure C11 deterministic virtual machine executing fixed-width 64-bit RISC bytecode at
+    <strong>130 MIPS</strong> (<code>7.75 ns/insn</code>) with native <strong>explicit, pointer-lookup, and implicit-flow (<code>pc_taint</code>)</strong>
+    taint tracking, wrap-safe SFI linear RAM, gas metering, and <strong>4.64 &mu;s</strong> atomic snapshot rollback.
+  </p>
+
+  <div class="cta-row">
+    <a class="cta primary" href="./studio.html">Launch Interactive IronVM Studio &amp; Taint Debugger →</a>
+    <a class="cta" href="./report.html">Inspect 10-Attack Chaos &amp; Benchmark Report</a>
+    <a class="cta" href="https://github.com/jdishongh3/ironvm-c">View 100% C11 Source</a>
+  </div>
+
+  <section class="stats">
+    <div class="stat">
+      <div class="k">DIFT VM Throughput</div>
+      <div class="v" style="color:#22d3ee;">130 MIPS</div>
+      <div class="m">7.75 ns/insn with full byte-level taint</div>
+    </div>
+    <div class="stat">
+      <div class="k">Atomic Snapshot + Restore</div>
+      <div class="v" style="color:#93c5fd;">4.64 &mu;s</div>
+      <div class="m">64 KiB RAM + 64 KiB shadow taint</div>
+    </div>
+    <div class="stat">
+      <div class="k">Chaos Breakout Suite</div>
+      <div class="v" style="color:#10b981;">10 / 10 Blocked</div>
+      <div class="m">4/4 benign pass • 0% false traps</div>
+    </div>
+    <div class="stat">
+      <div class="k">Hardened C11 Binary</div>
+      <div class="v" style="color:#10b981;">55.3 KB</div>
+      <div class="m">GCC &amp; Clang • ASan + UBSan clean</div>
+    </div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>1. 3-Channel DIFT Engine</h2>
+      <p>Defeats direct exfiltration, XOR obfuscation, <strong>S-Box pointer-lookup laundering</strong> (<code>LOAD8 [table + secret]</code>), and <strong>implicit-flow branch laundering</strong> via monotonic <code>pc_taint</code>.</p>
+    </div>
+    <div class="card">
+      <h2>2. Wrap-Safe SFI &amp; Static Verifier</h2>
+      <p>44 ns pre-execution verifier blocks forged opcodes and out-of-bounds jumps; runtime SFI checks stop 64-bit integer-overflow wraparound escapes and isolate the shadow return stack.</p>
+    </div>
+    <div class="card">
+      <h2>3. Speculative Snapshot Rollback</h2>
+      <p>Snapshot full VM state in 4.64 &mu;s before executing untrusted agent scripts — if any security trap fires, atomically roll back dirty linear memory and shadow taint to the clean baseline.</p>
+    </div>
+  </section>
+
+  <pre class="code">$ git clone https://github.com/jdishongh3/ironvm-c.git &amp;&amp; cd ironvm-c
+$ make ironvm
+$ make test &amp;&amp; make sanitize
+$ ./ironvm chaos --report ./docs/report.html
+$ ./ironvm bench</pre>
+
+  <h2 style="margin-top:40px;font-size:20px;">The 8-Layer Vertical Security Architecture (Silicon to Purple-Team)</h2>
+  <table class="stack-table">
+    <thead>
+      <tr><th>Layer</th><th>Project</th><th>Stack</th><th>Core Capability</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0. Bare-Metal Silicon</td><td><a href="https://jdishongh3.github.io/sigil-asm/">sigil-asm</a></td><td>100% x86-64 Asm</td><td>21 KB zero-libc constant-time AEAD, SHA/HMAC/HKDF &amp; rdtsc Dudect audit</td></tr>
+      <tr><td>1. Linux Kernel</td><td><a href="https://jdishongh3.github.io/agentcage/">agentcage</a></td><td>Zero-Dep Go</td><td>Landlock LSM + Hand-Assembled seccomp-BPF + Linux Namespaces</td></tr>
+      <tr><td><strong>2. In-Process DIFT VM</strong></td><td><strong><a href="https://jdishongh3.github.io/ironvm-c/">ironvm-c</a></strong></td><td><strong>100% Pure C11</strong></td><td><strong>55 KB 130 MIPS sandbox VM with 3-channel DIFT, SFI, gas &amp; 4.64 &mu;s rollback</strong></td></tr>
+      <tr><td>3. Wire Proxy</td><td><a href="https://jdishongh3.github.io/mcp-lattice/">mcp-lattice</a></td><td>Zero-Dep Python</td><td>Dual-Lattice IFC + 7-Channel Canary Exfiltration Proxy</td></tr>
+      <tr><td>4. Swarm Crypto</td><td><a href="https://jdishongh3.github.io/capchain/">capchain</a></td><td>Python + Web Crypto</td><td>NDSS Macaroons, 3P HITL Discharges &amp; RFC 6962 Merkle Receipts</td></tr>
+      <tr><td>5. Formal Verification</td><td><a href="https://jdishongh3.github.io/flowproof/">flowproof</a></td><td>Zero-Dep Python</td><td>Bounded Model Checker, Min-Hitting-Set Solver &amp; SARIF 2.1.0</td></tr>
+      <tr><td>6. Doctrine</td><td><a href="https://jdishongh3.github.io/trajectory-gap/">trajectory-gap</a></td><td>Python / Pydantic v2</td><td>Two-Room Airlock, MCP Pinning, Commit Ladders &amp; TCR@N</td></tr>
+      <tr><td>7. Purple-Team QA</td><td><a href="https://jdishongh3.github.io/purpletrace/">purpletrace</a></td><td>Zero-Dep Go</td><td>MITRE ATT&amp;CK × ATLAS Correlation &amp; 5-Perturbation Rule QA</td></tr>
+    </tbody>
+  </table>
+
+  <footer>
+    Built by <a href="https://github.com/jdishongh3">Jacob William Dishongh (@jdishongh3)</a> •
+    100% pure C11 zero-dependency sandbox security engineering.
+  </footer>
+</div>
+</body>
+</html>

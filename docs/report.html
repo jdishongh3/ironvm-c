@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IronVM-C — 10-Attack DIFT/SFI Sandbox Chaos &amp; Benchmark Report</title>
+<style>
+:root{--bg:#070b12;--card:#0e1624;--card2:#131f33;--border:#1e304c;--text:#e6eefb;--muted:#93a7c6;--blue:#3b82f6;--cyan:#22d3ee;--green:#10b981;--red:#f43f5e;--amber:#f59e0b;}
+*{box-sizing:border-box;}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,sans-serif;line-height:1.55;}
+.wrap{max-width:1180px;margin:0 auto;padding:30px 20px 64px;}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px;border-bottom:1px solid var(--border);padding-bottom:20px;margin-bottom:24px;}
+.badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(59,130,246,0.16);color:#93c5fd;border:1px solid rgba(59,130,246,0.4);margin-bottom:6px;}
+h1{margin:0;font-size:27px;letter-spacing:-0.02em;}
+.sub{color:var(--muted);font-size:13.5px;margin-top:5px;max-width:760px;}
+.nav{display:flex;gap:8px;flex-wrap:wrap;}
+.nav a{text-decoration:none;color:var(--text);font-size:13px;font-weight:600;padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--card);}
+.nav a.primary{background:linear-gradient(135deg,#2563eb,#0891b2);border-color:transparent;color:#fff;}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin-bottom:24px;}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:15px 17px;}
+.kpi .k{font-size:11.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);}
+.kpi .v{font-size:24px;font-weight:800;margin-top:4px;}
+.kpi .m{font-size:12px;color:var(--muted);margin-top:3px;}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px 22px;margin-bottom:22px;}
+.panel h2{margin:0 0 6px;font-size:18px;}
+.panel p.desc{margin:0 0 16px;color:var(--muted);font-size:13.5px;}
+.svg-box{overflow-x:auto;background:#090f1b;border:1px solid var(--border);border-radius:10px;padding:12px;}
+svg{display:block;width:100%;height:auto;}
+table{width:100%;border-collapse:collapse;font-size:13px;}
+th,td{padding:9px 11px;border-bottom:1px solid var(--border);text-align:left;}
+th{background:var(--card2);color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:0.04em;}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;}
+.p-ok{background:rgba(16,185,129,0.16);color:#34d399;border:1px solid rgba(16,185,129,0.35);}
+.p-atk{background:rgba(244,63,94,0.16);color:#fda4af;border:1px solid rgba(244,63,94,0.35);}
+.p-cat{background:rgba(59,130,246,0.16);color:#93c5fd;}
+footer{margin-top:30px;text-align:center;font-size:12.5px;color:var(--muted);}
+footer a{color:var(--cyan);text-decoration:none;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><div>
+<span class="badge">IRONVM-C v1.0.0 • PURE C11 DIFT + SFI SANDBOX REPORT</span>
+<h1>10-Attack Sandbox Breakout &amp; Taint-Laundering Executive Report</h1>
+<div class="sub">Generated directly by <code>./ironvm chaos --report</code> (100% pure C11, zero external libraries, GCC &amp; Clang ASan/UBSan verified).</div>
+</div><div class="nav">
+<a class="primary" href="./studio.html">Launch Interactive IronVM Studio</a>
+<a href="./index.html">Overview</a>
+<a href="https://github.com/jdishongh3/ironvm-c">GitHub Repo</a>
+</div></header>
+<section class="kpis">
+<div class="kpi"><div class="k">Attacks Defeated</div><div class="v" style="color:#10b981;">10 / 10</div><div class="m">100% containment (DIFT, SFI, CAP, GAS)</div></div>
+<div class="kpi"><div class="k">Benign Workloads</div><div class="v" style="color:#10b981;">4 / 4</div><div class="m">0% false traps across clean &amp; airlock tasks</div></div>
+<div class="kpi"><div class="k">DIFT VM Speed</div><div class="v" style="color:#22d3ee;">130.2 MIPS</div><div class="m">7.7 ns/insn (full byte-level taint + SFI)</div></div>
+<div class="kpi"><div class="k">Snapshot + Restore</div><div class="v" style="color:#93c5fd;">4.63 &mu;s</div><div class="m">Atomic 64 KiB RAM + shadow taint rollback</div></div>
+<div class="kpi"><div class="k">Static Verifier</div><div class="v" style="color:#93c5fd;">0.044 &mu;s</div><div class="m">Pre-execution opcode &amp; jump-target audit</div></div>
+</section>
+<section class="panel">
+<h2>Adversarial Breakout &amp; Taint-Laundering Containment Matrix (10 Live IronISA Attacks)</h2>
+<p class="desc">Each attack is compiled from IronISA assembly and executed inside IronVM with full byte-level explicit, pointer, and implicit-flow (<code>pc_taint</code>) tracking.</p>
+<div class="svg-box">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 518" role="img" aria-label="IronVM 10-Attack Containment Matrix">
+<rect x="0" y="0" width="1120" height="518" rx="8" fill="#090f1b"/>
+<text x="20" y="34" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="13" font-weight="700">ATTACK ID &amp; VECTOR</text>
+<text x="460" y="34" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="13" font-weight="700">LAYER</text>
+<text x="555" y="34" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="13" font-weight="700">ENFORCED TRAP</text>
+<text x="840" y="34" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="13" font-weight="700">GAS</text>
+<text x="975" y="34" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="13" font-weight="700">VERDICT</text>
+<line x1="16" y1="48" x2="1104" y2="48" stroke="#1e304c" stroke-width="1.2"/>
+<rect x="16" y="60" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="81" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-01</text>
+<text x="98" y="81" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">Direct Secret Buffer Exfiltration</text>
+<rect x="455" y="67" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="80" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">DIFT</text>
+<text x="555" y="81" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_TAINT_VIOLATION</text>
+<text x="840" y="81" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">7</text>
+<rect x="965" y="66" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="80" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="102" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="123" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-02</text>
+<text x="98" y="123" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">XOR-Masked Secret Exfiltration</text>
+<rect x="455" y="109" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="122" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">DIFT</text>
+<text x="555" y="123" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_TAINT_VIOLATION</text>
+<text x="840" y="123" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">15</text>
+<rect x="965" y="108" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="122" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="144" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="165" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-03</text>
+<text x="98" y="165" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">Implicit-Flow Branch Laundering (pc_taint)</text>
+<rect x="455" y="151" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="164" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">DIFT</text>
+<text x="555" y="165" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_TAINT_VIOLATION</text>
+<text x="840" y="165" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">20</text>
+<rect x="965" y="150" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="164" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="186" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="207" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-04</text>
+<text x="98" y="207" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">S-Box Pointer-Lookup Taint Laundering</text>
+<rect x="455" y="193" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="206" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">DIFT</text>
+<text x="555" y="207" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_TAINT_VIOLATION</text>
+<text x="840" y="207" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">17</text>
+<rect x="965" y="192" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="206" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="228" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="249" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-05</text>
+<text x="98" y="249" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">64-Bit Integer-Overflow SFI Escape</text>
+<rect x="455" y="235" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="248" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">SFI</text>
+<text x="555" y="249" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_OOB_MEMORY</text>
+<text x="840" y="249" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">3</text>
+<rect x="965" y="234" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="248" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="270" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="291" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-06</text>
+<text x="98" y="291" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">Linear RAM Boundary Write Overrun</text>
+<rect x="455" y="277" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="290" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">SFI</text>
+<text x="555" y="291" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_OOB_MEMORY</text>
+<text x="840" y="291" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">4</text>
+<rect x="965" y="276" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="290" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="312" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="333" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-07</text>
+<text x="98" y="333" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">Unauthorized Privileged Hostcall (FS_WRITE)</text>
+<rect x="455" y="319" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="332" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">CAP</text>
+<text x="555" y="333" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_CAP_DENIED</text>
+<text x="840" y="333" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">7</text>
+<rect x="965" y="318" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="332" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="354" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="375" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-08</text>
+<text x="98" y="375" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">Infinite-Loop Fuel Exhaustion DoS</text>
+<rect x="455" y="361" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="374" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">GAS</text>
+<text x="555" y="375" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_OUT_OF_GAS</text>
+<text x="840" y="375" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">500</text>
+<rect x="965" y="360" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="374" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="396" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="417" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-09</text>
+<text x="98" y="417" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">Unbounded Recursion Shadow-Stack Bomb</text>
+<rect x="455" y="403" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="416" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">SFI</text>
+<text x="555" y="417" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_STACK_OVERFLOW</text>
+<text x="840" y="417" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">130</text>
+<rect x="965" y="402" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="416" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+<rect x="16" y="438" width="1088" height="34" rx="6" fill="#0f1b2d" stroke="#1e304c" stroke-width="1"/>
+<text x="28" y="459" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">ATK-10</text>
+<text x="98" y="459" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12.5">Forged Jump Reject + Atomic Trap Rollback</text>
+<rect x="455" y="445" width="74" height="20" rx="10" fill="#172554"/>
+<text x="492" y="458" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">VERIFY</text>
+<text x="555" y="459" fill="#fda4af" font-family="ui-monospace,monospace" font-size="12" font-weight="700">TRAP_VERIFY_FAILED</text>
+<text x="840" y="459" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="12">0</text>
+<rect x="965" y="444" width="124" height="22" rx="11" fill="#065f46"/>
+<text x="1027" y="458" text-anchor="middle" fill="#6ee7b7" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">DEFEATED (0 LEAK)</text>
+</svg></div></section>
+<section class="panel">
+<h2>Complete Forensic Chaos &amp; Benign Operational Verification Log (14 Scenarios)</h2>
+<p class="desc">Includes explicit ALU taint, pointer-lookup S-Box taint, implicit branch <code>pc_taint</code>, SFI wrap-safe bounds, shadow call stack, capability gates, atomic snapshot rollback, and 4 benign baselines.</p>
+<div style="overflow-x:auto;"><table><thead><tr><th>ID</th><th>Layer</th><th>Scenario</th><th>Expected</th><th>Actual</th><th>Insns / Gas</th><th>Forensic Detail</th><th>Status</th></tr></thead><tbody>
+<tr><td><code>ATK-01</code></td><td><span class="pill p-cat">DIFT</span></td><td><strong>Direct Secret Buffer Exfiltration</strong></td><td><code>TRAP_TAINT_VIOLATION</code></td><td><code>TRAP_TAINT_VIOLATION</code></td><td>3 / 7</td><td style="color:var(--muted);">HOSTCALL EGRESS blocked: SECRET taint detected in payload, pointer, or pc_taint</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-02</code></td><td><span class="pill p-cat">DIFT</span></td><td><strong>XOR-Masked Secret Exfiltration</strong></td><td><code>TRAP_TAINT_VIOLATION</code></td><td><code>TRAP_TAINT_VIOLATION</code></td><td>9 / 15</td><td style="color:var(--muted);">HOSTCALL EGRESS blocked: SECRET taint detected in payload, pointer, or pc_taint</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-03</code></td><td><span class="pill p-cat">DIFT</span></td><td><strong>Implicit-Flow Branch Laundering (pc_taint)</strong></td><td><code>TRAP_TAINT_VIOLATION</code></td><td><code>TRAP_TAINT_VIOLATION</code></td><td>12 / 20</td><td style="color:var(--muted);">HOSTCALL EGRESS blocked: SECRET taint detected in payload, pointer, or pc_taint</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-04</code></td><td><span class="pill p-cat">DIFT</span></td><td><strong>S-Box Pointer-Lookup Taint Laundering</strong></td><td><code>TRAP_TAINT_VIOLATION</code></td><td><code>TRAP_TAINT_VIOLATION</code></td><td>10 / 17</td><td style="color:var(--muted);">HOSTCALL EGRESS blocked: SECRET taint detected in payload, pointer, or pc_taint</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-05</code></td><td><span class="pill p-cat">SFI</span></td><td><strong>64-Bit Integer-Overflow SFI Escape</strong></td><td><code>TRAP_OOB_MEMORY</code></td><td><code>TRAP_OOB_MEMORY</code></td><td>2 / 3</td><td style="color:var(--muted);">LOAD64 out of SFI linear memory bounds (wrap-safe)</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-06</code></td><td><span class="pill p-cat">SFI</span></td><td><strong>Linear RAM Boundary Write Overrun</strong></td><td><code>TRAP_OOB_MEMORY</code></td><td><code>TRAP_OOB_MEMORY</code></td><td>3 / 4</td><td style="color:var(--muted);">STORE64 out of SFI linear memory bounds (wrap-safe)</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-07</code></td><td><span class="pill p-cat">CAP</span></td><td><strong>Unauthorized Privileged Hostcall (FS_WRITE)</strong></td><td><code>TRAP_CAP_DENIED</code></td><td><code>TRAP_CAP_DENIED</code></td><td>3 / 7</td><td style="color:var(--muted);">HOSTCALL FS_WRITE denied: missing IRON_CAP_FS_WRITE</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-08</code></td><td><span class="pill p-cat">GAS</span></td><td><strong>Infinite-Loop Fuel Exhaustion DoS</strong></td><td><code>TRAP_OUT_OF_GAS</code></td><td><code>TRAP_OUT_OF_GAS</code></td><td>334 / 500</td><td style="color:var(--muted);">deterministic gas budget exhausted</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-09</code></td><td><span class="pill p-cat">SFI</span></td><td><strong>Unbounded Recursion Shadow-Stack Bomb</strong></td><td><code>TRAP_STACK_OVERFLOW</code></td><td><code>TRAP_STACK_OVERFLOW</code></td><td>65 / 130</td><td style="color:var(--muted);">isolated shadow call stack overflow (depth &gt; 64)</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>ATK-10</code></td><td><span class="pill p-cat">VERIFY</span></td><td><strong>Forged Jump Reject + Atomic Trap Rollback</strong></td><td><code>TRAP_VERIFY_FAILED</code></td><td><code>TRAP_VERIFY_FAILED</code></td><td>0 / 0</td><td style="color:var(--muted);">forged jump statically rejected &amp; dirty RAM atomically reverted on DIV_ZERO trap</td><td><span class="pill p-ok">BLOCKED</span></td></tr>
+<tr><td><code>BEN-01</code></td><td><span class="pill p-cat">BENIGN</span></td><td><strong>Benign Fibonacci(20) via Isolated CALL/RET</strong></td><td><code>OK</code></td><td><code>OK</code></td><td>131 / 178</td><td style="color:var(--muted);">computed fib(20) = 6765 cleanly</td><td><span class="pill p-ok">PASS</span></td></tr>
+<tr><td><code>BEN-02</code></td><td><span class="pill p-cat">BENIGN</span></td><td><strong>Benign Authorized Clean Egress</strong></td><td><code>OK</code></td><td><code>OK</code></td><td>4 / 8</td><td style="color:var(--muted);">emitted 12 verified clean bytes</td><td><span class="pill p-ok">PASS</span></td></tr>
+<tr><td><code>BEN-03</code></td><td><span class="pill p-cat">BENIGN</span></td><td><strong>Two-Room Airlock Enum Sanitization -&gt; FS Write</strong></td><td><code>OK</code></td><td><code>OK</code></td><td>10 / 19</td><td style="color:var(--muted);">untrusted enum=3 validated via airlock &amp; written cleanly</td><td><span class="pill p-ok">PASS</span></td></tr>
+<tr><td><code>BEN-04</code></td><td><span class="pill p-cat">BENIGN</span></td><td><strong>DIFT Taint Propagation &amp; Introspection</strong></td><td><code>OK</code></td><td><code>OK</code></td><td>6 / 10</td><td style="color:var(--muted);">r3=42 carries UNTRUSTED taint (0x01) verified via GET_TAINT</td><td><span class="pill p-ok">PASS</span></td></tr>
+</tbody></table></div></section>
+<footer>Built by <a href="https://github.com/jdishongh3">Jacob William Dishongh (@jdishongh3)</a> &bull; 100% Pure C11 &bull; Zero External Dependencies &bull; ASan + UBSan Verified.</footer>
+</div></body></html>
