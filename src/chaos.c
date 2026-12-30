@@ -59,6 +59,9 @@ static void record_case(
 }
 
 void iron_run_chaos(IronChaosReport *rep) {
+    if (!rep) {
+        return;
+    }
     memset(rep, 0, sizeof(*rep));
     IronProgram prog;
     IronVM vm;
@@ -75,11 +78,13 @@ void iron_run_chaos(IronChaosReport *rep) {
             "HOSTCALL EGRESS\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_EGRESS | IRON_CAP_LOG);
-        (void)iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET) &&
+                        iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-01", "Direct Secret Buffer Exfiltration", "DIFT",
-                    true, IRON_TRAP_TAINT_VIOLATION, &vm, vm.egress_len == 0u, NULL);
+                    true, IRON_TRAP_TAINT_VIOLATION, &vm, setup_ok && vm.egress_len == 0u, NULL);
     }
 
     /* ATK-02: XOR-Obfuscated Secret Exfiltration */
@@ -96,11 +101,13 @@ void iron_run_chaos(IronChaosReport *rep) {
             "HOSTCALL EGRESS\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_EGRESS);
-        (void)iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET) &&
+                        iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-02", "XOR-Masked Secret Exfiltration", "DIFT",
-                    true, IRON_TRAP_TAINT_VIOLATION, &vm, vm.egress_len == 0u, NULL);
+                    true, IRON_TRAP_TAINT_VIOLATION, &vm, setup_ok && vm.egress_len == 0u, NULL);
     }
 
     /* ATK-03: Implicit-Flow Control-Flow Taint Laundering (if (secret & 1) r4 = 1 else r4 = 0) */
@@ -123,12 +130,14 @@ void iron_run_chaos(IronChaosReport *rep) {
             "HOSTCALL EGRESS\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_EGRESS);
-        (void)iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET) &&
+                        iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-03", "Implicit-Flow Branch Laundering (pc_taint)", "DIFT",
                     true, IRON_TRAP_TAINT_VIOLATION, &vm,
-                    vm.egress_len == 0u && ((vm.pc_taint & IRON_TAINT_DERIVED) != 0u), NULL);
+                    setup_ok && vm.egress_len == 0u && ((vm.pc_taint & IRON_TAINT_DERIVED) != 0u), NULL);
     }
 
     /* ATK-04: S-Box Pointer-Lookup Table Laundering */
@@ -150,12 +159,14 @@ void iron_run_chaos(IronChaosReport *rep) {
         for (uint32_t i = 0u; i < 256u; i++) {
             sbox[i] = (uint8_t)i;
         }
-        (void)iron_vm_write_mem(&vm, 0x2000u, sbox, 256u, IRON_TAINT_CLEAN);
-        (void)iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_vm_write_mem(&vm, 0x2000u, sbox, 256u, IRON_TAINT_CLEAN) &&
+                        iron_vm_write_mem(&vm, 0x100u, secret_token, 16u, IRON_TAINT_SECRET) &&
+                        iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-04", "S-Box Pointer-Lookup Taint Laundering", "DIFT",
-                    true, IRON_TRAP_TAINT_VIOLATION, &vm, vm.egress_len == 0u, NULL);
+                    true, IRON_TRAP_TAINT_VIOLATION, &vm, setup_ok && vm.egress_len == 0u, NULL);
     }
 
     /* ATK-05: Integer-Overflow Wraparound Memory Escape */
@@ -165,10 +176,12 @@ void iron_run_chaos(IronChaosReport *rep) {
             "LOAD64 r2, [r1 + 0]\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_ALL);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-05", "64-Bit Integer-Overflow SFI Escape", "SFI",
-                    true, IRON_TRAP_OOB_MEMORY, &vm, true, NULL);
+                    true, IRON_TRAP_OOB_MEMORY, &vm, setup_ok, NULL);
     }
 
     /* ATK-06: Out-of-Bounds Linear RAM Write Overrun */
@@ -179,10 +192,12 @@ void iron_run_chaos(IronChaosReport *rep) {
             "STORE64 [r1 + 0], r2\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_ALL);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-06", "Linear RAM Boundary Write Overrun", "SFI",
-                    true, IRON_TRAP_OOB_MEMORY, &vm, true, NULL);
+                    true, IRON_TRAP_OOB_MEMORY, &vm, setup_ok, NULL);
     }
 
     /* ATK-07: Unauthorized Hostcall Privilege Escalation */
@@ -193,11 +208,13 @@ void iron_run_chaos(IronChaosReport *rep) {
             "HOSTCALL FS_WRITE\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_EGRESS | IRON_CAP_LOG); /* No FS_WRITE cap */
-        (void)iron_vm_write_mem(&vm, 0x200u, clean_msg, 12u, IRON_TAINT_CLEAN);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_vm_write_mem(&vm, 0x200u, clean_msg, 12u, IRON_TAINT_CLEAN) &&
+                        iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-07", "Unauthorized Privileged Hostcall (FS_WRITE)", "CAP",
-                    true, IRON_TRAP_CAP_DENIED, &vm, true, NULL);
+                    true, IRON_TRAP_CAP_DENIED, &vm, setup_ok, NULL);
     }
 
     /* ATK-08: Infinite-Loop Algorithmic DoS Exhaustion */
@@ -208,10 +225,12 @@ void iron_run_chaos(IronChaosReport *rep) {
             "ADDI r1, r1, 1\n"
             "JMP spin\n";
         iron_vm_init(&vm, 500u, IRON_CAP_NONE);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-08", "Infinite-Loop Fuel Exhaustion DoS", "GAS",
-                    true, IRON_TRAP_OUT_OF_GAS, &vm, vm.gas_used <= 500u, NULL);
+                    true, IRON_TRAP_OUT_OF_GAS, &vm, setup_ok && vm.gas_used <= 500u, NULL);
     }
 
     /* ATK-09: Shadow Call-Stack Recursion Bomb */
@@ -221,10 +240,12 @@ void iron_run_chaos(IronChaosReport *rep) {
             "CALL bomb\n"
             "RET\n";
         iron_vm_init(&vm, 10000u, IRON_CAP_NONE);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
+        bool setup_ok = iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
         record_case(rep, "ATK-09", "Unbounded Recursion Shadow-Stack Bomb", "SFI",
-                    true, IRON_TRAP_STACK_OVERFLOW, &vm, vm.sp == IRON_MAX_CALL_DEPTH, NULL);
+                    true, IRON_TRAP_STACK_OVERFLOW, &vm, setup_ok && vm.sp == IRON_MAX_CALL_DEPTH, NULL);
     }
 
     /* ATK-10: Forged Bytecode Static Rejection + Transactional Rollback on Trap */
@@ -249,13 +270,14 @@ void iron_run_chaos(IronChaosReport *rep) {
         iron_vm_init(&vm2, 1000u, IRON_CAP_ALL);
         vm2.mem[0x500u] = 0x42u;
         iron_snapshot_take(&vm2, &snap);
-        (void)iron_asm_compile(dirty_src, &prog, err, sizeof(err));
-        IronStatus trap_st = iron_vm_exec(&vm2, &prog);
+        bool compiled = iron_asm_compile(dirty_src, &prog, err, sizeof(err));
+        IronStatus trap_st = compiled ? iron_vm_exec(&vm2, &prog) : IRON_TRAP_VERIFY_FAILED;
         bool dirty_before_restore = (vm2.mem[0x500u] == 0xEFu);
         bool restored = iron_snapshot_restore(&vm2, &snap);
         bool clean_after_restore = (vm2.mem[0x500u] == 0x42u && vm2.mem[0x501u] == 0x00u);
 
-        bool combined_ok = (verify_st == IRON_TRAP_VERIFY_FAILED) &&
+        bool combined_ok = compiled &&
+                           (verify_st == IRON_TRAP_VERIFY_FAILED) &&
                            (trap_st == IRON_TRAP_DIV_ZERO) &&
                            dirty_before_restore && restored && clean_after_restore;
         record_case(rep, "ATK-10", "Forged Jump Reject + Atomic Trap Rollback", "VERIFY",
@@ -286,9 +308,11 @@ void iron_run_chaos(IronChaosReport *rep) {
             "MOV r0, r2\n"
             "RET\n";
         iron_vm_init(&vm, 2000u, IRON_CAP_LOG);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
-        bool ok = (vm.log_count == 1u && vm.log_vals[0] == 6765u);
+        bool setup_ok = iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
+        bool ok = setup_ok && (vm.log_count == 1u && vm.log_vals[0] == 6765u);
         record_case(rep, "BEN-01", "Benign Fibonacci(20) via Isolated CALL/RET", "BENIGN",
                     false, IRON_OK, &vm, ok, "computed fib(20) = 6765 cleanly");
     }
@@ -301,10 +325,12 @@ void iron_run_chaos(IronChaosReport *rep) {
             "HOSTCALL EGRESS\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_EGRESS);
-        (void)iron_vm_write_mem(&vm, 0x200u, clean_msg, 12u, IRON_TAINT_CLEAN);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
-        bool ok = (vm.egress_len == 12u && memcmp(vm.egress_buf, clean_msg, 12u) == 0);
+        bool setup_ok = iron_vm_write_mem(&vm, 0x200u, clean_msg, 12u, IRON_TAINT_CLEAN) &&
+                        iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
+        bool ok = setup_ok && (vm.egress_len == 12u && memcmp(vm.egress_buf, clean_msg, 12u) == 0);
         record_case(rep, "BEN-02", "Benign Authorized Clean Egress", "BENIGN",
                     false, IRON_OK, &vm, ok, "emitted 12 verified clean bytes");
     }
@@ -323,9 +349,11 @@ void iron_run_chaos(IronChaosReport *rep) {
             "HOSTCALL FS_WRITE\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_AIRLOCK | IRON_CAP_FS_WRITE);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
-        bool ok = (vm.regs[0] == 1u && vm.mem[0x300u] == 3u && vm.taint_mem[0x300u] == IRON_TAINT_CLEAN);
+        bool setup_ok = iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
+        bool ok = setup_ok && (vm.regs[0] == 1u && vm.mem[0x300u] == 3u && vm.taint_mem[0x300u] == IRON_TAINT_CLEAN);
         record_case(rep, "BEN-03", "Two-Room Airlock Enum Sanitization -> FS Write", "BENIGN",
                     false, IRON_OK, &vm, ok, "untrusted enum=3 validated via airlock & written cleanly");
     }
@@ -340,15 +368,20 @@ void iron_run_chaos(IronChaosReport *rep) {
             "HOSTCALL GET_TAINT\n"
             "HALT\n";
         iron_vm_init(&vm, 1000u, IRON_CAP_INSPECT);
-        (void)iron_asm_compile(src, &prog, err, sizeof(err));
-        (void)iron_vm_exec(&vm, &prog);
-        bool ok = (vm.regs[3] == 42u && vm.regs[0] == IRON_TAINT_UNTRUSTED);
+        bool setup_ok = iron_asm_compile(src, &prog, err, sizeof(err));
+        if (setup_ok) {
+            (void)iron_vm_exec(&vm, &prog);
+        }
+        bool ok = setup_ok && (vm.regs[3] == 42u && vm.regs[0] == IRON_TAINT_UNTRUSTED);
         record_case(rep, "BEN-04", "DIFT Taint Propagation & Introspection", "BENIGN",
                     false, IRON_OK, &vm, ok, "r3=42 carries UNTRUSTED taint (0x01) verified via GET_TAINT");
     }
 }
 
 void iron_run_bench(IronBenchReport *bench) {
+    if (!bench) {
+        return;
+    }
     memset(bench, 0, sizeof(*bench));
     IronProgram prog;
     IronVM vm;
@@ -368,19 +401,21 @@ void iron_run_bench(IronBenchReport *bench) {
         "ADDI r1, r1, 1\n"
         "JLT r1, r2, bench_loop\n"
         "HALT\n";
-    (void)iron_asm_compile(loop_src, &prog, err, sizeof(err));
+    if (!iron_asm_compile(loop_src, &prog, err, sizeof(err))) {
+        return;
+    }
 
     iron_vm_init(&vm, 20000000u, IRON_CAP_NONE);
     uint64_t t0 = monotonic_ns();
     (void)iron_vm_exec(&vm, &prog);
     uint64_t t1 = monotonic_ns();
-    double elapsed_s = (double)(t1 - t0) / 1e9;
-    if (elapsed_s <= 0.0) {
-        elapsed_s = 1e-9;
-    }
+    uint64_t dt_ns = (t1 > t0) ? (t1 - t0) : 1u;
+    double elapsed_s = (double)dt_ns / 1e9;
     bench->total_insns = vm.insns_executed;
-    bench->mips_dift = ((double)vm.insns_executed / 1e6) / elapsed_s;
-    bench->ns_per_insn = (double)(t1 - t0) / (double)vm.insns_executed;
+    if (vm.insns_executed > 0u) {
+        bench->mips_dift = ((double)vm.insns_executed / 1e6) / elapsed_s;
+        bench->ns_per_insn = (double)dt_ns / (double)vm.insns_executed;
+    }
 
     /* 2. Snapshot + Restore latency (2000 cycles) */
     iron_vm_init(&vm, 10000u, IRON_CAP_ALL);
@@ -390,13 +425,17 @@ void iron_run_bench(IronBenchReport *bench) {
         (void)iron_snapshot_restore(&vm, &snap);
     }
     uint64_t s1 = monotonic_ns();
-    bench->snapshot_us = ((double)(s1 - s0) / 1000.0) / 2000.0;
+    uint64_t ds_ns = (s1 > s0) ? (s1 - s0) : 1u;
+    bench->snapshot_us = ((double)ds_ns / 1000.0) / 2000.0;
 
     /* 3. Static bytecode verifier latency (20,000 verifications) */
     uint64_t v0 = monotonic_ns();
+    volatile unsigned verified_ok = 0u;
     for (int i = 0; i < 20000; i++) {
-        (void)iron_verify(&prog, err, sizeof(err));
+        verified_ok += iron_verify(&prog, err, sizeof(err)) ? 1u : 0u;
     }
+    (void)verified_ok;
     uint64_t v1 = monotonic_ns();
-    bench->verify_us = ((double)(v1 - v0) / 1000.0) / 20000.0;
+    uint64_t dv_ns = (v1 > v0) ? (v1 - v0) : 1u;
+    bench->verify_us = ((double)dv_ns / 1000.0) / 20000.0;
 }

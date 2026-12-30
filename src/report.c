@@ -1,27 +1,34 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "ironvm.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 static void html_escape_write(FILE *f, const char *s) {
+    if (!s) {
+        return;
+    }
     for (; *s; s++) {
         switch (*s) {
-            case '&': fputs("&amp;", f); break;
-            case '<': fputs("&lt;", f); break;
-            case '>': fputs("&gt;", f); break;
-            case '"': fputs("&quot;", f); break;
-            default:  fputc(*s, f); break;
+            case '&':  fputs("&amp;", f); break;
+            case '<':  fputs("&lt;", f); break;
+            case '>':  fputs("&gt;", f); break;
+            case '"':  fputs("&quot;", f); break;
+            case '\'': fputs("&#39;", f); break;
+            default:   fputc(*s, f); break;
         }
     }
 }
 
-bool iron_write_html_report(const char *path, const IronChaosReport *chaos, const IronBenchReport *bench) {
-    if (!path || !chaos || !bench) {
-        return false;
-    }
-    FILE *f = fopen(path, "w");
-    if (!f) {
-        return false;
-    }
+static bool write_report_stream(FILE *f, const IronChaosReport *chaos, const IronBenchReport *bench) {
 
     fprintf(f,
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
@@ -70,22 +77,37 @@ bool iron_write_html_report(const char *path, const IronChaosReport *chaos, cons
         IRON_VERSION_STR
     );
 
+    double atk_pct = (chaos->attacks_total > 0u)
+        ? (100.0 * (double)chaos->attacks_blocked / (double)chaos->attacks_total)
+        : 0.0;
+    double benign_fail_pct = (chaos->benign_total > 0u)
+        ? (100.0 * (double)(chaos->benign_total - chaos->benign_passed) / (double)chaos->benign_total)
+        : 0.0;
+    const char *atk_color = (chaos->attacks_blocked == chaos->attacks_total) ? "#10b981" : "#f43f5e";
+    const char *benign_color = (chaos->benign_passed == chaos->benign_total) ? "#10b981" : "#f43f5e";
+
     fprintf(f,
         "<section class=\"kpis\">\n"
-        "<div class=\"kpi\"><div class=\"k\">Attacks Defeated</div><div class=\"v\" style=\"color:#10b981;\">%zu / %zu</div><div class=\"m\">100%% containment (DIFT, SFI, CAP, GAS)</div></div>\n"
-        "<div class=\"kpi\"><div class=\"k\">Benign Workloads</div><div class=\"v\" style=\"color:#10b981;\">%zu / %zu</div><div class=\"m\">0%% false traps across clean &amp; airlock tasks</div></div>\n"
+        "<div class=\"kpi\"><div class=\"k\">Attacks Defeated</div><div class=\"v\" style=\"color:%s;\">%zu / %zu</div><div class=\"m\">%.0f%% containment (DIFT, SFI, CAP, GAS)</div></div>\n"
+        "<div class=\"kpi\"><div class=\"k\">Benign Workloads</div><div class=\"v\" style=\"color:%s;\">%zu / %zu</div><div class=\"m\">%.0f%% false traps across clean &amp; airlock tasks</div></div>\n"
         "<div class=\"kpi\"><div class=\"k\">DIFT VM Speed</div><div class=\"v\" style=\"color:#22d3ee;\">%.1f MIPS</div><div class=\"m\">%.1f ns/insn (full byte-level taint + SFI)</div></div>\n"
         "<div class=\"kpi\"><div class=\"k\">Snapshot + Restore</div><div class=\"v\" style=\"color:#93c5fd;\">%.2f &mu;s</div><div class=\"m\">Atomic 64 KiB RAM + shadow taint rollback</div></div>\n"
         "<div class=\"kpi\"><div class=\"k\">Static Verifier</div><div class=\"v\" style=\"color:#93c5fd;\">%.3f &mu;s</div><div class=\"m\">Pre-execution opcode &amp; jump-target audit</div></div>\n"
         "</section>\n",
-        chaos->attacks_blocked, chaos->attacks_total,
-        chaos->benign_passed, chaos->benign_total,
+        atk_color, chaos->attacks_blocked, chaos->attacks_total, atk_pct,
+        benign_color, chaos->benign_passed, chaos->benign_total, benign_fail_pct,
         bench->mips_dift, bench->ns_per_insn,
         bench->snapshot_us, bench->verify_us
     );
 
-    /* Inline SVG: 10-Attack Defense Layer Containment Chart */
-    int svg_h = 74 + (int)chaos->attacks_total * 42 + 24;
+    /* Inline SVG: Attack Defense Layer Containment Chart */
+    size_t svg_attack_rows = 0u;
+    for (size_t i = 0u; i < chaos->total; i++) {
+        if (chaos->results[i].is_attack) {
+            svg_attack_rows++;
+        }
+    }
+    int svg_h = 74 + (int)svg_attack_rows * 42 + 24;
     fprintf(f,
         "<section class=\"panel\">\n"
         "<h2>Adversarial Breakout &amp; Taint-Laundering Containment Matrix (10 Live IronISA Attacks)</h2>\n"
@@ -111,20 +133,29 @@ bool iron_write_html_report(const char *path, const IronChaosReport *chaos, cons
         int y = 60 + row * 42;
         fprintf(f,
             "<rect x=\"16\" y=\"%d\" width=\"1088\" height=\"34\" rx=\"6\" fill=\"#0f1b2d\" stroke=\"#1e304c\" stroke-width=\"1\"/>\n"
-            "<text x=\"28\" y=\"%d\" fill=\"#f8fafc\" font-family=\"ui-monospace,monospace\" font-size=\"12\" font-weight=\"700\">%s</text>\n"
+            "<text x=\"28\" y=\"%d\" fill=\"#f8fafc\" font-family=\"ui-monospace,monospace\" font-size=\"12\" font-weight=\"700\">",
+            y, y + 21
+        );
+        html_escape_write(f, r->id);
+        fprintf(f,
+            "</text>\n"
             "<text x=\"98\" y=\"%d\" fill=\"#cbd5e1\" font-family=\"system-ui,sans-serif\" font-size=\"12.5\">",
-            y, y + 21, r->id, y + 21
+            y + 21
         );
         html_escape_write(f, r->name);
         fprintf(f,
             "</text>\n"
             "<rect x=\"455\" y=\"%d\" width=\"74\" height=\"20\" rx=\"10\" fill=\"#172554\"/>\n"
-            "<text x=\"492\" y=\"%d\" text-anchor=\"middle\" fill=\"#93c5fd\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" font-weight=\"700\">%s</text>\n"
+            "<text x=\"492\" y=\"%d\" text-anchor=\"middle\" fill=\"#93c5fd\" font-family=\"ui-monospace,monospace\" font-size=\"10.5\" font-weight=\"700\">",
+            y + 7, y + 20
+        );
+        html_escape_write(f, r->category);
+        fprintf(f,
+            "</text>\n"
             "<text x=\"555\" y=\"%d\" fill=\"#fda4af\" font-family=\"ui-monospace,monospace\" font-size=\"12\" font-weight=\"700\">%s</text>\n"
             "<text x=\"840\" y=\"%d\" fill=\"#94a3b8\" font-family=\"ui-monospace,monospace\" font-size=\"12\">%llu</text>\n"
             "<rect x=\"965\" y=\"%d\" width=\"124\" height=\"22\" rx=\"11\" fill=\"%s\"/>\n"
             "<text x=\"1027\" y=\"%d\" text-anchor=\"middle\" fill=\"%s\" font-family=\"system-ui,sans-serif\" font-size=\"10.5\" font-weight=\"700\">%s</text>\n",
-            y + 7, y + 20, r->category,
             y + 21, iron_status_name(r->actual),
             y + 21, (unsigned long long)r->gas_used,
             y + 6, r->passed ? "#065f46" : "#881337",
@@ -146,7 +177,11 @@ bool iron_write_html_report(const char *path, const IronChaosReport *chaos, cons
     );
     for (size_t i = 0u; i < chaos->total; i++) {
         const IronChaosResult *r = &chaos->results[i];
-        fprintf(f, "<tr><td><code>%s</code></td><td><span class=\"pill p-cat\">%s</span></td><td><strong>", r->id, r->category);
+        fputs("<tr><td><code>", f);
+        html_escape_write(f, r->id);
+        fputs("</code></td><td><span class=\"pill p-cat\">", f);
+        html_escape_write(f, r->category);
+        fputs("</span></td><td><strong>", f);
         html_escape_write(f, r->name);
         fprintf(f, "</strong></td><td><code>%s</code></td><td><code>%s</code></td><td>%llu / %llu</td><td style=\"color:var(--muted);\">",
                 iron_status_name(r->expected), iron_status_name(r->actual),
@@ -163,6 +198,81 @@ bool iron_write_html_report(const char *path, const IronChaosReport *chaos, cons
         "</div></body></html>\n"
     );
 
-    fclose(f);
-    return true;
+    return (fflush(f) == 0) && (ferror(f) == 0);
+}
+
+bool iron_write_html_report(const char *path, const IronChaosReport *chaos, const IronBenchReport *bench) {
+    const size_t max_results = sizeof(chaos->results) / sizeof(chaos->results[0]);
+    if (!path || path[0] == '\0' || !chaos || !bench || chaos->total > max_results) {
+        return false;
+    }
+
+#if defined(__unix__) || defined(__APPLE__)
+    struct stat lst;
+    bool use_atomic = true;
+    if (lstat(path, &lst) == 0) {
+        if (S_ISLNK(lst.st_mode)) {
+            /* Refuse overwriting leaf symlinks to prevent symlink-clobber attacks */
+            return false;
+        }
+        if (!S_ISREG(lst.st_mode)) {
+            use_atomic = false;
+        }
+    } else if (errno != ENOENT) {
+        return false;
+    }
+
+    if (use_atomic) {
+        static const char suffix[] = ".ironvm.XXXXXX";
+        size_t plen = strlen(path);
+        if (plen > 4096u) {
+            return false;
+        }
+        char *tmp_path = (char *)malloc(plen + sizeof(suffix));
+        if (!tmp_path) {
+            return false;
+        }
+        memcpy(tmp_path, path, plen);
+        memcpy(tmp_path + plen, suffix, sizeof(suffix));
+
+        int fd = mkstemp(tmp_path);
+        if (fd < 0) {
+            free(tmp_path);
+            return false;
+        }
+        (void)fchmod(fd, 0644);
+        FILE *f = fdopen(fd, "w");
+        if (!f) {
+            (void)close(fd);
+            (void)unlink(tmp_path);
+            free(tmp_path);
+            return false;
+        }
+
+        bool ok = write_report_stream(f, chaos, bench);
+        if (ok && fsync(fileno(f)) != 0 && errno != EINVAL && errno != EROFS) {
+            ok = false;
+        }
+        if (fclose(f) != 0) {
+            ok = false;
+        }
+        if (!ok || rename(tmp_path, path) != 0) {
+            (void)unlink(tmp_path);
+            free(tmp_path);
+            return false;
+        }
+        free(tmp_path);
+        return true;
+    }
+#endif
+
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        return false;
+    }
+    bool ok = write_report_stream(f, chaos, bench);
+    if (fclose(f) != 0) {
+        ok = false;
+    }
+    return ok;
 }

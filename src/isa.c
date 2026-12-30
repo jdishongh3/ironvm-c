@@ -1,6 +1,7 @@
 #include "ironvm.h"
 
 #include <stdio.h>
+#include <string.h>
 
 uint64_t iron_encode(IronOpcode op, uint8_t rd, uint8_t ra, uint8_t rb, uint16_t flags, int32_t imm32) {
     uint64_t w = 0u;
@@ -34,7 +35,10 @@ uint16_t iron_flags(uint64_t insn) {
 }
 
 int32_t iron_imm32(uint64_t insn) {
-    return (int32_t)(uint32_t)(insn & 0xFFFFFFFFu);
+    uint32_t u = (uint32_t)(insn & 0xFFFFFFFFu);
+    int32_t v = 0;
+    memcpy(&v, &u, sizeof(v));
+    return v;
 }
 
 const char *iron_opcode_name(IronOpcode op) {
@@ -142,13 +146,25 @@ void iron_disasm_insn(uint64_t insn, char *out, size_t out_sz) {
             break;
         case IRON_OP_LOAD8:
         case IRON_OP_LOAD64:
-            (void)snprintf(out, out_sz, "%s r%u, [r%u + %d]",
-                           iron_opcode_name(op), (unsigned)rd, (unsigned)ra, imm);
+            if (imm < 0) {
+                uint32_t mag = (uint32_t)(0u - (uint32_t)imm);
+                (void)snprintf(out, out_sz, "%s r%u, [r%u - %u]",
+                               iron_opcode_name(op), (unsigned)rd, (unsigned)ra, (unsigned)mag);
+            } else {
+                (void)snprintf(out, out_sz, "%s r%u, [r%u + %d]",
+                               iron_opcode_name(op), (unsigned)rd, (unsigned)ra, imm);
+            }
             break;
         case IRON_OP_STORE8:
         case IRON_OP_STORE64:
-            (void)snprintf(out, out_sz, "%s [r%u + %d], r%u",
-                           iron_opcode_name(op), (unsigned)ra, imm, (unsigned)rb);
+            if (imm < 0) {
+                uint32_t mag = (uint32_t)(0u - (uint32_t)imm);
+                (void)snprintf(out, out_sz, "%s [r%u - %u], r%u",
+                               iron_opcode_name(op), (unsigned)ra, (unsigned)mag, (unsigned)rb);
+            } else {
+                (void)snprintf(out, out_sz, "%s [r%u + %d], r%u",
+                               iron_opcode_name(op), (unsigned)ra, imm, (unsigned)rb);
+            }
             break;
         case IRON_OP_JMP:
         case IRON_OP_CALL:

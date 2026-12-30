@@ -1,5 +1,7 @@
 #include "ironvm.h"
 
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,29 +20,82 @@ static void print_usage(void) {
     );
 }
 
+static bool parse_u64_strict(const char *s, uint64_t *out) {
+    if (!s || !out || !isdigit((unsigned char)s[0])) {
+        return false;
+    }
+    for (const char *p = s; *p != '\0'; p++) {
+        if (!isdigit((unsigned char)*p)) {
+            return false;
+        }
+    }
+    errno = 0;
+    char *end = NULL;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno != 0 || !end || *end != '\0') {
+        return false;
+    }
+    *out = (uint64_t)v;
+    return true;
+}
+
 static char *read_file_all(const char *path) {
+    static const size_t max_src_bytes = 1048576u;
     FILE *f = fopen(path, "rb");
     if (!f) {
         return NULL;
     }
-    if (fseek(f, 0, SEEK_END) != 0) {
-        fclose(f);
-        return NULL;
-    }
-    long sz = ftell(f);
-    if (sz < 0 || sz > 1048576L) {
-        fclose(f);
-        return NULL;
-    }
-    rewind(f);
-    char *buf = (char *)malloc((size_t)sz + 1u);
+    size_t cap = 4096u;
+    size_t len = 0u;
+    char *buf = (char *)malloc(cap);
     if (!buf) {
         fclose(f);
         return NULL;
     }
-    size_t nread = fread(buf, 1u, (size_t)sz, f);
-    buf[nread] = '\0';
-    fclose(f);
+
+    for (;;) {
+        if (cap - len <= 1u) {
+            if (len >= max_src_bytes) {
+                /* Probe one extra byte to fail closed if input exceeds 1 MiB */
+                char extra = 0;
+                size_t probe = fread(&extra, 1u, 1u, f);
+                bool bad = (probe > 0u) || (ferror(f) != 0);
+                fclose(f);
+                if (bad) {
+                    free(buf);
+                    return NULL;
+                }
+                break;
+            }
+            size_t next_cap = (cap < max_src_bytes / 2u) ? (cap * 2u) : (max_src_bytes + 1u);
+            char *grown = (char *)realloc(buf, next_cap);
+            if (!grown) {
+                fclose(f);
+                free(buf);
+                return NULL;
+            }
+            buf = grown;
+            cap = next_cap;
+        }
+        size_t want = (cap - 1u) - len;
+        size_t nr = fread(buf + len, 1u, want, f);
+        len += nr;
+        if (nr < want) {
+            bool io_err = (ferror(f) != 0);
+            fclose(f);
+            if (io_err) {
+                free(buf);
+                return NULL;
+            }
+            break;
+        }
+    }
+
+    if (memchr(buf, '\0', len) != NULL) {
+        free(buf);
+        return NULL;
+    }
+    buf[len] = '\0';
     return buf;
 }
 
@@ -149,30 +204,52 @@ int main(int argc, char **argv) {
     }
 
     if (strcmp(argv[1], "selftest") == 0) {
+        if (argc != 2) {
+            fprintf(stderr, "error: unexpected argument for selftest: %s\n", argv[2]);
+            return 2;
+        }
         return cmd_chaos(NULL);
     }
     if (strcmp(argv[1], "chaos") == 0) {
         const char *rep_path = NULL;
-        for (int i = 2; i + 1 < argc; i++) {
+        for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--report") == 0) {
-                rep_path = argv[i + 1];
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "error: --report requires an output path\n");
+                    return 2;
+                }
+                rep_path = argv[++i];
+            } else {
+                fprintf(stderr, "error: unknown option for chaos: %s\n", argv[i]);
+                return 2;
             }
         }
         return cmd_chaos(rep_path);
     }
     if (strcmp(argv[1], "bench") == 0) {
+        if (argc != 2) {
+            fprintf(stderr, "error: unexpected argument for bench: %s\n", argv[2]);
+            return 2;
+        }
         return cmd_bench();
     }
     if (strcmp(argv[1], "run") == 0 && argc >= 3) {
         uint64_t gas = 100000u;
-        for (int i = 3; i + 1 < argc; i++) {
+        for (int i = 3; i < argc; i++) {
             if (strcmp(argv[i], "--gas") == 0) {
-                gas = strtoull(argv[i + 1], NULL, 10);
+                if (i + 1 >= argc || !parse_u64_strict(argv[i + 1], &gas)) {
+                    fprintf(stderr, "error: --gas requires a non-negative 64-bit integer\n");
+                    return 2;
+                }
+                i++;
+            } else {
+                fprintf(stderr, "error: unknown option for run: %s\n", argv[i]);
+                return 2;
             }
         }
         return cmd_run_or_disasm(argv[2], false, gas);
     }
-    if (strcmp(argv[1], "disasm") == 0 && argc >= 3) {
+    if (strcmp(argv[1], "disasm") == 0 && argc == 3) {
         return cmd_run_or_disasm(argv[2], true, 0u);
     }
     if (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0) {

@@ -23,7 +23,12 @@ jobs:
         run: make CC=${{ matrix.compiler }} test
       - name: Run AddressSanitizer + UndefinedBehaviorSanitizer suite (${{ matrix.compiler }})
         run: make CC=${{ matrix.compiler }} sanitize
-      - name: Run 10-attack adversarial chaos suite & throughput benchmark
+      - name: Run 10-attack adversarial chaos suite, CLI smoke checks & throughput benchmark
         run: |
+          ./ironvm version
           ./ironvm chaos --report /tmp/ci-ironvm-report.html
           ./ironvm bench
+          printf 'MOVI r0, 42\nHALT\n' > /tmp/ci-ironvm-smoke.iasm
+          ./ironvm disasm /tmp/ci-ironvm-smoke.iasm
+          ./ironvm run /tmp/ci-ironvm-smoke.iasm --gas 100
+          ! ./ironvm run /tmp/ci-ironvm-smoke.iasm --gas -1

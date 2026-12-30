@@ -279,42 +279,143 @@ HALT`
 
   const HC_MAP = { EGRESS: 1, LOG_U64: 2, FS_WRITE: 3, SANITIZE_ENUM: 4, GET_TAINT: 5 };
   const T_MAP = { UNTRUSTED: 1, SECRET: 2 };
+  const MAX_CALL_DEPTH = 64;
+  const EGRESS_MAX = 4096;
+  const LOG_MAX = 64;
+  const INT32_MIN = -2147483648;
+  const INT32_MAX = 2147483647;
+  const UINT32_MAX = 4294967295;
+
+  function parseInt32Literal(tok) {
+    const s = (tok || "").trim();
+    if (!s) throw new Error("Missing immediate");
+    if (!/^[+-]?(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)$/.test(s)) {
+      throw new Error("Invalid numeric immediate: " + tok);
+    }
+    let val;
+    if (/^[+-]?0x/i.test(s)) {
+      val = parseInt(s, 16);
+    } else if (/^[+-]?0[0-7]+$/.test(s)) {
+      val = parseInt(s, 8);
+    } else {
+      val = Number(s);
+    }
+    if (!Number.isSafeInteger(val)) throw new Error("Immediate out of 32-bit range: " + tok);
+    if (s.startsWith("-")) {
+      if (val < INT32_MIN || val > 0) throw new Error("Signed immediate out of int32 range: " + tok);
+      return val | 0;
+    }
+    if (s.startsWith("+")) {
+      if (val < 0 || val > INT32_MAX) throw new Error("Immediate out of int32 range: " + tok);
+      return val | 0;
+    }
+    if (val < 0 || val > UINT32_MAX) throw new Error("Immediate out of uint32 range: " + tok);
+    return val | 0;
+  }
 
   function parseImm(tok) {
-    const up = tok.toUpperCase();
+    const s = (tok || "").trim();
+    const up = s.toUpperCase();
     if (up in HC_MAP) return HC_MAP[up];
     if (up in T_MAP) return T_MAP[up];
-    return Number(tok);
+    return parseInt32Literal(s);
   }
   function parseReg(tok) {
-    const m = /^r(\d+)$/i.exec(tok.trim());
+    const m = /^r(\d+)$/i.exec((tok || "").trim());
     if (!m) throw new Error("Bad register: " + tok);
     const n = Number(m[1]);
     if (n < 0 || n > 15) throw new Error("Register out of range: " + tok);
     return n;
   }
   function parseMem(tok) {
-    const m = /^\[(.+)\]$/.exec(tok.trim());
+    const m = /^\[(.+)\]$/.exec((tok || "").trim());
     if (!m) throw new Error("Bad memory operand: " + tok);
     const inner = m[1].trim();
-    const pm = /^(.+?)([+-])(.+)$/.exec(inner);
+    if (inner.includes("[") || inner.includes("]")) throw new Error("Nested brackets: " + tok);
+    const pm = /^([^+-]+?)([+-])(.+)$/.exec(inner);
     if (!pm) return { ra: parseReg(inner), imm: 0 };
-    const imm = parseImm(pm[3].trim());
-    return { ra: parseReg(pm[1].trim()), imm: pm[2] === "-" ? -imm : imm };
+    const ra = parseReg(pm[1].trim());
+    const sign = pm[2];
+    const rhs = pm[3].trim();
+    if (sign === "-") {
+      if (!/^(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)$/.test(rhs)) {
+        throw new Error("Bad negative offset: " + tok);
+      }
+      const mag = /^0x/i.test(rhs) ? parseInt(rhs, 16) : (/^0[0-7]+$/.test(rhs) ? parseInt(rhs, 8) : Number(rhs));
+      if (!Number.isSafeInteger(mag) || mag < 0 || mag > 0x80000000) {
+        throw new Error("Offset out of int32 range: " + tok);
+      }
+      return { ra, imm: (-mag) | 0 };
+    }
+    return { ra, imm: parseInt32Literal(rhs) };
+  }
+
+  function splitOperands(rest) {
+    if (!rest) return [];
+    const out = [];
+    let cur = "";
+    let depth = 0;
+    for (let i = 0; i < rest.length; i++) {
+      const ch = rest[i];
+      if (ch === "[") depth++;
+      else if (ch === "]") {
+        depth--;
+        if (depth < 0) throw new Error("Unbalanced bracket");
+      } else if (ch === "," && depth === 0) {
+        const t = cur.trim();
+        if (!t) throw new Error("Empty operand");
+        out.push(t);
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    if (depth !== 0) throw new Error("Unclosed bracket");
+    const last = cur.trim();
+    if (!last) throw new Error("Trailing comma");
+    out.push(last);
+    return out;
+  }
+
+  function verifyProg(insns) {
+    if (insns.length === 0 || insns.length > 4096) {
+      throw new Error("Code length out of bounds (1..4096)");
+    }
+    const branchOps = new Set(["JMP", "CALL", "JZ", "JNZ", "JEQ", "JNE", "JLT", "JGE"]);
+    for (let pc = 0; pc < insns.length; pc++) {
+      const ins = insns[pc];
+      if (branchOps.has(ins.op)) {
+        if (ins.imm < 0 || ins.imm >= insns.length) {
+          throw new Error(`verify@pc=${pc}: branch/call target ${ins.imm} out of verified code bounds`);
+        }
+      } else if (ins.op === "HOSTCALL") {
+        if (ins.imm < 1 || ins.imm > 5) {
+          throw new Error(`verify@pc=${pc}: unknown hostcall ID ${ins.imm}`);
+        }
+      } else if (ins.op === "TAINT_SET") {
+        if (ins.imm < 0 || (ins.imm & ~3) !== 0) {
+          throw new Error(`verify@pc=${pc}: invalid taint mask ${ins.imm}`);
+        }
+      }
+    }
   }
 
   function compileAsm(src) {
     const rawLines = src.split("\n");
-    const labels = {};
+    const labels = Object.create(null);
     const cleaned = [];
     let pc = 0;
     for (const rl of rawLines) {
       let s = rl.replace(/[;#].*$/, "").trim();
       if (!s) continue;
       if (s.includes(":")) {
-        const [lbl, rest] = s.split(":");
-        labels[lbl.trim()] = pc;
-        s = (rest || "").trim();
+        const idx = s.indexOf(":");
+        const lbl = s.slice(0, idx).trim();
+        const rest = s.slice(idx + 1).trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(lbl)) throw new Error("Invalid label: " + lbl);
+        if (lbl in labels) throw new Error("Duplicate label: " + lbl);
+        labels[lbl] = pc;
+        s = rest;
         if (!s) continue;
       }
       cleaned.push(s);
@@ -324,28 +425,36 @@ HALT`
       const m = /^(\S+)(?:\s+(.*))?$/.exec(line);
       const op = m[1].toUpperCase();
       const rest = (m[2] || "").trim();
-      const ops = rest ? rest.split(",").map(x => x.trim()) : [];
-      const resolveTgt = (t) => (t in labels ? labels[t] : parseImm(t.replace(/^@/, "")));
+      const ops = splitOperands(rest);
+      const resolveTgt = (t) => {
+        if (t.startsWith("@")) return parseInt32Literal(t.slice(1));
+        if (t in labels) return labels[t];
+        return parseInt32Literal(t);
+      };
+      const requireCount = (n) => {
+        if (ops.length !== n) throw new Error(`${op} expects ${n} operand(s), got ${ops.length}`);
+      };
       const insn = { op, rd: 0, ra: 0, rb: 0, imm: 0, text: line };
-      if (["NOP", "HALT", "RET"].includes(op)) return insn;
-      if (["MOVI", "TAINT_SET"].includes(op)) { insn.rd = parseReg(ops[0]); insn.imm = parseImm(ops[1]); return insn; }
-      if (op === "MOV") { insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); return insn; }
-      if (op === "ADDI") { insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); insn.imm = parseImm(ops[2]); return insn; }
+      if (["NOP", "HALT", "RET"].includes(op)) { requireCount(0); return insn; }
+      if (["MOVI", "TAINT_SET"].includes(op)) { requireCount(2); insn.rd = parseReg(ops[0]); insn.imm = parseImm(ops[1]); return insn; }
+      if (op === "MOV") { requireCount(2); insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); return insn; }
+      if (op === "ADDI") { requireCount(3); insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); insn.imm = parseImm(ops[2]); return insn; }
       if (["ADD","SUB","MUL","UDIV","UMOD","AND","OR","XOR","SHL","SHR"].includes(op)) {
-        insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); insn.rb = parseReg(ops[2]); return insn;
+        requireCount(3); insn.rd = parseReg(ops[0]); insn.ra = parseReg(ops[1]); insn.rb = parseReg(ops[2]); return insn;
       }
       if (["LOAD8","LOAD64"].includes(op)) {
-        insn.rd = parseReg(ops[0]); const mem = parseMem(ops[1]); insn.ra = mem.ra; insn.imm = mem.imm; return insn;
+        requireCount(2); insn.rd = parseReg(ops[0]); const mem = parseMem(ops[1]); insn.ra = mem.ra; insn.imm = mem.imm; return insn;
       }
       if (["STORE8","STORE64"].includes(op)) {
-        const mem = parseMem(ops[0]); insn.ra = mem.ra; insn.imm = mem.imm; insn.rb = parseReg(ops[1]); return insn;
+        requireCount(2); const mem = parseMem(ops[0]); insn.ra = mem.ra; insn.imm = mem.imm; insn.rb = parseReg(ops[1]); return insn;
       }
-      if (["JMP","CALL"].includes(op)) { insn.imm = resolveTgt(ops[0]); return insn; }
-      if (["JZ","JNZ"].includes(op)) { insn.ra = parseReg(ops[0]); insn.imm = resolveTgt(ops[1]); return insn; }
-      if (["JEQ","JNE","JLT","JGE"].includes(op)) { insn.ra = parseReg(ops[0]); insn.rb = parseReg(ops[1]); insn.imm = resolveTgt(ops[2]); return insn; }
-      if (op === "HOSTCALL") { insn.imm = parseImm(ops[0]); return insn; }
+      if (["JMP","CALL"].includes(op)) { requireCount(1); insn.imm = resolveTgt(ops[0]); return insn; }
+      if (["JZ","JNZ"].includes(op)) { requireCount(2); insn.ra = parseReg(ops[0]); insn.imm = resolveTgt(ops[1]); return insn; }
+      if (["JEQ","JNE","JLT","JGE"].includes(op)) { requireCount(3); insn.ra = parseReg(ops[0]); insn.rb = parseReg(ops[1]); insn.imm = resolveTgt(ops[2]); return insn; }
+      if (op === "HOSTCALL") { requireCount(1); insn.imm = parseImm(ops[0]); return insn; }
       throw new Error("Unknown opcode: " + op);
     });
+    verifyProg(insns);
     return insns;
   }
 
@@ -360,6 +469,8 @@ HALT`
       regTaint: new Uint8Array(16),
       mem: new Uint8Array(MEM_SIZE),
       taintMem: new Uint8Array(MEM_SIZE),
+      callStack: new Uint32Array(MAX_CALL_DEPTH),
+      sp: 0,
       pc: 0,
       pcTaint: 0,
       gasLimit,
@@ -367,7 +478,8 @@ HALT`
       insns: 0,
       status: "READY",
       detail: "VM initialized with 64 KiB SFI RAM & snapshot saved.",
-      egress: []
+      egress: [],
+      logVals: []
     };
     const sec = new TextEncoder().encode("VAULT_SECRET_99");
     state.mem.set(sec, 0x100);
@@ -384,8 +496,11 @@ HALT`
       regTaint: new Uint8Array(s.regTaint),
       mem: new Uint8Array(s.mem),
       taintMem: new Uint8Array(s.taintMem),
+      callStack: new Uint32Array(s.callStack),
+      sp: s.sp,
       pc: s.pc, pcTaint: s.pcTaint, gasLimit: s.gasLimit, gasUsed: s.gasUsed,
-      insns: s.insns, status: s.status, detail: s.detail, egress: [...s.egress]
+      insns: s.insns, status: s.status, detail: s.detail,
+      egress: [...s.egress], logVals: [...s.logVals]
     };
   }
 
@@ -412,15 +527,27 @@ HALT`
     const u64 = (v) => BigInt.asUintN(64, v);
     const { op, rd, ra, rb, imm } = insn;
 
+    if (op === "NOP") return;
     if (op === "HALT") { vm.status = "OK"; vm.detail = "Halted cleanly with 0 security violations."; return; }
     if (op === "MOVI") { vm.regs[rd] = u64(BigInt(imm)); vm.regTaint[rd] = vm.pcTaint; return; }
     if (op === "MOV") { vm.regs[rd] = vm.regs[ra]; vm.regTaint[rd] = vm.regTaint[ra] | vm.pcTaint; return; }
     if (op === "ADDI") { vm.regs[rd] = u64(vm.regs[ra] + BigInt(imm)); vm.regTaint[rd] = vm.regTaint[ra] | vm.pcTaint; return; }
     if (op === "ADD") { vm.regs[rd] = u64(vm.regs[ra] + vm.regs[rb]); vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
     if (op === "SUB") { vm.regs[rd] = u64(vm.regs[ra] - vm.regs[rb]); vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "MUL") { vm.regs[rd] = u64(vm.regs[ra] * vm.regs[rb]); vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "UDIV") {
+      if (vm.regs[rb] === 0n) { vm.pc = curPc; vm.status = "TRAP_DIV_ZERO"; vm.detail = `TRAP_DIV_ZERO @ pc=${curPc}: unsigned division by zero.`; return; }
+      vm.regs[rd] = vm.regs[ra] / vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return;
+    }
+    if (op === "UMOD") {
+      if (vm.regs[rb] === 0n) { vm.pc = curPc; vm.status = "TRAP_DIV_ZERO"; vm.detail = `TRAP_DIV_ZERO @ pc=${curPc}: unsigned modulo by zero.`; return; }
+      vm.regs[rd] = vm.regs[ra] % vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return;
+    }
     if (op === "AND") { vm.regs[rd] = vm.regs[ra] & vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
     if (op === "OR")  { vm.regs[rd] = vm.regs[ra] | vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
     if (op === "XOR") { vm.regs[rd] = vm.regs[ra] ^ vm.regs[rb]; vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "SHL") { vm.regs[rd] = u64(vm.regs[ra] << (vm.regs[rb] & 63n)); vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
+    if (op === "SHR") { vm.regs[rd] = vm.regs[ra] >> (vm.regs[rb] & 63n); vm.regTaint[rd] = vm.regTaint[ra] | vm.regTaint[rb] | vm.pcTaint; return; }
     if (op === "LOAD8" || op === "LOAD64") {
       const w = op === "LOAD8" ? 1n : 8n;
       const addr = u64(vm.regs[ra] + BigInt(imm));
@@ -448,6 +575,9 @@ HALT`
         vm.detail = `TRAP_OOB_MEMORY @ pc=${curPc}: wrap-safe SFI blocked ${op} at 0x${addr.toString(16)}.`;
         return;
       }
+      if (vm.regTaint[ra] !== 0) {
+        vm.pcTaint |= (vm.regTaint[ra] | TAINT_DERIVED);
+      }
       const mt = vm.regTaint[rb] | vm.regTaint[ra] | vm.pcTaint;
       for (let i = 0; i < Number(w); i++) {
         vm.mem[Number(addr) + i] = Number((vm.regs[rb] >> BigInt(i * 8)) & 0xffn);
@@ -462,7 +592,42 @@ HALT`
       if (cond) vm.pc = imm;
       return;
     }
-    if (op === "TAINT_SET") { vm.regTaint[rd] |= (imm & 3); return; }
+    if (op === "JEQ" || op === "JNE" || op === "JLT" || op === "JGE") {
+      const ct = vm.regTaint[ra] | vm.regTaint[rb];
+      if (ct !== 0) vm.pcTaint |= (ct | TAINT_DERIVED);
+      const cond =
+        op === "JEQ" ? (vm.regs[ra] === vm.regs[rb]) :
+        op === "JNE" ? (vm.regs[ra] !== vm.regs[rb]) :
+        op === "JLT" ? (vm.regs[ra] < vm.regs[rb]) : (vm.regs[ra] >= vm.regs[rb]);
+      if (cond) vm.pc = imm;
+      return;
+    }
+    if (op === "CALL") {
+      if (vm.sp >= MAX_CALL_DEPTH) {
+        vm.pc = curPc; vm.status = "TRAP_STACK_OVERFLOW";
+        vm.detail = `TRAP_STACK_OVERFLOW @ pc=${curPc}: isolated shadow call stack overflow (depth > ${MAX_CALL_DEPTH}).`;
+        return;
+      }
+      vm.callStack[vm.sp++] = vm.pc;
+      vm.pc = imm;
+      return;
+    }
+    if (op === "RET") {
+      if (vm.sp === 0) {
+        vm.pc = curPc; vm.status = "TRAP_STACK_UNDERFLOW";
+        vm.detail = `TRAP_STACK_UNDERFLOW @ pc=${curPc}: isolated shadow call stack underflow.`;
+        return;
+      }
+      const retPc = vm.callStack[--vm.sp];
+      if (retPc > prog.length) {
+        vm.pc = curPc; vm.status = "TRAP_BAD_PC";
+        vm.detail = `TRAP_BAD_PC @ pc=${curPc}: return address out of verified code bounds.`;
+        return;
+      }
+      vm.pc = retPc;
+      return;
+    }
+    if (op === "TAINT_SET") { vm.regTaint[rd] |= ((imm & 3) | vm.pcTaint); return; }
     if (op === "HOSTCALL") {
       if (imm === 1) { // EGRESS
         const addr = vm.regs[1], len = vm.regs[2];
@@ -475,12 +640,33 @@ HALT`
           vm.detail = `TRAP_TAINT_VIOLATION @ pc=${curPc}: HOSTCALL EGRESS blocked SECRET taint (mask=0x${agg.toString(16)}, pc_taint=0x${vm.pcTaint.toString(16)}) — 0 bytes leaked!`;
           return;
         }
+        if (len > BigInt(EGRESS_MAX - vm.egress.length)) {
+          vm.pc = curPc; vm.status = "TRAP_OOB_MEMORY"; vm.detail = "EGRESS exceeds host capture buffer"; return;
+        }
         for (let i = 0; i < Number(len); i++) vm.egress.push(vm.mem[Number(addr) + i]);
-        vm.regs[0] = len; vm.regTaint[0] = 0;
+        vm.regs[0] = len; vm.regTaint[0] = agg;
+        return;
+      }
+      if (imm === 2) { // LOG_U64
+        const t = vm.regTaint[1] | vm.pcTaint;
+        if (t & TAINT_SECRET) {
+          vm.pc = curPc; vm.status = "TRAP_TAINT_VIOLATION";
+          vm.detail = `TRAP_TAINT_VIOLATION @ pc=${curPc}: HOSTCALL LOG_U64 blocked SECRET taint.`;
+          return;
+        }
+        if (vm.logVals.length >= LOG_MAX) {
+          vm.pc = curPc; vm.status = "TRAP_OOB_MEMORY";
+          vm.detail = `TRAP_OOB_MEMORY @ pc=${curPc}: HOSTCALL LOG_U64 exceeds audit log capacity.`;
+          return;
+        }
+        vm.logVals.push(vm.regs[1]);
+        vm.regs[0] = 0n; vm.regTaint[0] = vm.pcTaint;
+        vm.detail = `LOG_U64 recorded ${vm.regs[1]} (${vm.logVals.length}/${LOG_MAX}).`;
         return;
       }
       if (imm === 3) { // FS_WRITE
         const addr = vm.regs[1], len = vm.regs[2];
+        if (!sfiOk(addr, len)) { vm.pc = curPc; vm.status = "TRAP_OOB_MEMORY"; vm.detail = "FS_WRITE OOB"; return; }
         let agg = vm.regTaint[1] | vm.regTaint[2] | vm.pcTaint;
         for (let i = 0; i < Number(len); i++) agg |= vm.taintMem[Number(addr) + i];
         if (agg & (TAINT_SECRET | TAINT_UNTRUSTED)) {
@@ -489,7 +675,7 @@ HALT`
           vm.detail = `TRAP_TAINT_VIOLATION @ pc=${curPc}: FS_WRITE forbids untrusted/secret data.`;
           return;
         }
-        vm.regs[0] = len; vm.regTaint[0] = 0;
+        vm.regs[0] = len; vm.regTaint[0] = agg;
         vm.detail = `FS_WRITE succeeded cleanly (${len} verified clean byte written).`;
         return;
       }
@@ -499,6 +685,14 @@ HALT`
         if (vm.regs[1] > 4n) { vm.pc = curPc; vm.status = "TRAP_AIRLOCK_REJECT"; vm.detail = "Enum > 4 rejected by airlock"; return; }
         vm.regs[0] = vm.regs[1]; vm.regTaint[0] = TAINT_CLEAN;
         vm.detail = `Airlock validated untrusted enum=${vm.regs[1]} -> clean r0.`;
+        return;
+      }
+      if (imm === 5) { // GET_TAINT
+        const idx = vm.regs[1];
+        if (idx >= 16n) { vm.pc = curPc; vm.status = "TRAP_OOB_MEMORY"; vm.detail = "GET_TAINT register index out of bounds"; return; }
+        const inspected = vm.regTaint[Number(idx)];
+        vm.regs[0] = BigInt(inspected);
+        vm.regTaint[0] = vm.regTaint[1] | vm.pcTaint | (inspected & TAINT_SECRET);
         return;
       }
     }
@@ -527,7 +721,7 @@ HALT`
     document.getElementById("v-egress").textContent = `${vm.egress.length} B`;
 
     const rgrid = document.getElementById("reg-grid");
-    rgrid.innerHTML = "";
+    rgrid.textContent = "";
     for (let i = 0; i < 16; i++) {
       const t = vm.regTaint[i];
       const cls = (t & TAINT_SECRET) ? "t-secret" : (t ? "t-untrusted" : "");
@@ -536,15 +730,38 @@ HALT`
       const shown = val > 0xFFFFn ? "0x" + val.toString(16) : String(val);
       const tile = document.createElement("div");
       tile.className = "reg-tile " + cls;
-      tile.innerHTML = `<div class="rt-top"><span class="rt-name">r${i}</span><span class="badge ${bcls}">${taintLabel(t)}</span></div><div class="rt-val">${shown}</div>`;
+      const top = document.createElement("div");
+      top.className = "rt-top";
+      const rname = document.createElement("span");
+      rname.className = "rt-name";
+      rname.textContent = "r" + i;
+      const rbadge = document.createElement("span");
+      rbadge.className = "badge " + bcls;
+      rbadge.textContent = taintLabel(t);
+      top.appendChild(rname);
+      top.appendChild(rbadge);
+      const rval = document.createElement("div");
+      rval.className = "rt-val";
+      rval.textContent = shown;
+      tile.appendChild(top);
+      tile.appendChild(rval);
       rgrid.appendChild(tile);
     }
 
     const dbox = document.getElementById("disasm-box");
-    dbox.innerHTML = prog.map((ins, idx) => {
-      const cls = idx === vm.pc ? (isTrap ? "dline trap" : "dline cur") : "dline";
-      return `<div class="${cls}"><span style="color:#64748b;">${String(idx).padStart(3,"0")}:</span><span>${ins.text}</span></div>`;
-    }).join("");
+    dbox.textContent = "";
+    prog.forEach((ins, idx) => {
+      const lineEl = document.createElement("div");
+      lineEl.className = idx === vm.pc ? (isTrap ? "dline trap" : "dline cur") : "dline";
+      const pcSpan = document.createElement("span");
+      pcSpan.style.color = "#64748b";
+      pcSpan.textContent = String(idx).padStart(3, "0") + ":";
+      const txtSpan = document.createElement("span");
+      txtSpan.textContent = ins.text;
+      lineEl.appendChild(pcSpan);
+      lineEl.appendChild(txtSpan);
+      dbox.appendChild(lineEl);
+    });
   }
 
   function loadAndReset(gasLimit) {
@@ -554,6 +771,8 @@ HALT`
       snapshot = cloneState(vm);
       render();
     } catch (e) {
+      prog = [];
+      snapshot = null;
       vm = initVM(gasLimit);
       vm.status = "TRAP_VERIFY_FAILED";
       vm.detail = "Assembler/Verifier error: " + e.message;
